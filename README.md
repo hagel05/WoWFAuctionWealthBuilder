@@ -225,7 +225,23 @@ The first two print your Battle.net credentials (if they print nothing, try `"Us
 
 **2. On TrueNAS: create a dataset for the data.** Datasets, select your pool, **Add Dataset**, name it `wowflip`, set **Dataset Preset** to **Apps**, Save. Its path is `/mnt/<pool>/wowflip` (for example `/mnt/tank/wowflip`).
 
-**3. On TrueNAS: install the app.** Apps, **Discover Apps**, the **⋮** menu at the top right, **Install via YAML**. Name it `wowflip`, paste [`compose.yaml`](compose.yaml), and change every line marked `CHANGE`: the two credentials and the token from step 1, your time zone, and the pool name in the volume path. Save. After a minute the app shows **Running**.
+**3. On TrueNAS: install the app.** Apps, **Discover Apps**, **Custom App**, and fill in the form (anything not listed can stay as it is):
+
+| Section | Field | Value |
+| --- | --- | --- |
+| Application name | Application Name | `wowflip` |
+| Image Configuration | Repository | `ghcr.io/hagel05/wowfauctionwealthbuilder` |
+| | Tag | `latest` |
+| | Pull Policy | Always pull an image even if it is present on the host |
+| Container Configuration | Entrypoint, Command | leave empty (the image scans hourly and serves the API by itself) |
+| | Timezone | yours (only affects log times) |
+| | Environment Variables | **Add** three: `BLIZZARD_CLIENT_ID`, `BLIZZARD_CLIENT_SECRET`, `WOWFLIP_API_TOKEN`, with the values from step 1 |
+| | Restart Policy | Unless Stopped |
+| Network Configuration | Ports | **Add**: Container Port `8787`, Host Port `8787`, TCP |
+| Portal Configuration | | optional: **Add**, name `Report`, port `8787`, gives the app a Web UI button |
+| Storage Configuration | Storage | **Add**: Type **Host Path**, Mount Path `/data`, Host Path `/mnt/<pool>/wowflip` |
+
+Click **Install**. After a minute the app shows **Running**. The secrets live only in the app's settings on TrueNAS. ([`compose.yaml`](compose.yaml) is the same setup for **Install via YAML** or plain Docker.)
 
 Check it from the PC: open `http://truenas.local:8787/health` in a browser. You should see `{"ok": true, ...}`. If `truenas.local` doesn't load, use the IP address shown on the TrueNAS dashboard instead (for example `http://192.168.1.50:8787`) everywhere below.
 
