@@ -224,7 +224,11 @@ def test_scan_finds_default_wow_folder_without_config(tmp_path, monkeypatch):
 
     wow = tmp_path / "World of Warcraft"
     (wow / "_forever_" / "Interface" / "AddOns").mkdir(parents=True)
-    monkeypatch.setattr(cli, "DEFAULT_WOW_DIRS", (str(tmp_path / "missing"), str(wow)))
+    from wowflip import sync
+
+    monkeypatch.setattr(sync, "DEFAULT_WOW_DIRS", (str(tmp_path / "missing"), str(wow)))
     game = cli.local_game(Config())
     assert game is not None and game.root == wow / "_forever_"
     assert cli.local_game(replace(Config(), addon=Addon(sync_url="http://x"))) is None
+    # The sync helper finds it too, so a PC with no config.toml only needs sync_url.
+    assert sync.wow_install(replace(Config(), addon=Addon(sync_url="http://x"))).root == wow / "_forever_"

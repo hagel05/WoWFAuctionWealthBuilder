@@ -4,6 +4,8 @@
     GET  /health            {"ok": true, "feed_age_minutes": ...}
     GET  /api/v1/feed       the latest flip feed (JSON)
     POST /api/v1/bankroll   {"characters": {"Name - Realm": {"gold": copper, "seen": epoch}}}
+    POST /api/v1/history    a wowflip.sqlite file, to import a PC's scan history
+                            (needs WOWFLIP_API_TOKEN; `wowflip push-history`)
 
 If WOWFLIP_API_TOKEN is set, /api/ calls need `Authorization: Bearer <token>`.
 Meant for a home network; do not expose it to the internet.
@@ -48,14 +50,25 @@ def make_handler(cfg: Config):
         def _json(self, code: int, data, extra: dict | None = None):
             self._send(code, json.dumps(data, separators=(",", ":")).encode(), extra=extra)
 
+        def _token_ok(self) -> bool:
+            got = self.headers.get("Authorization", "")
+            return hmac.compare_digest(got.encode(), f"Bearer {cfg.api_token}".encode())
+
         def _authorized(self) -> bool:
             if not cfg.api_token:
                 return True
-            got = self.headers.get("Authorization", "")
-            ok = hmac.compare_digest(got.encode(), f"Bearer {cfg.api_token}".encode())
+            ok = self._token_ok()
             if not ok:
                 self._json(401, {"error": "missing or wrong API token"})
             return ok
+
+        def _drain(self, length: int) -> None:
+            left = min(max(length, 0), 4 * 1024**3)
+            while left:
+                chunk = self.rfile.read(min(left, 1024 * 1024))
+                if not chunk:
+                    break
+                left -= len(chunk)
 
         def _feed(self):
             path = feed_path(cfg)
@@ -99,7 +112,9 @@ def make_handler(cfg: Config):
             self._json(404, {"error": "not found"})
 
         def do_POST(self):
-            path = self.path.split("?", 1)[0]
+            path, _, query = self.path.partition("?")
+            if path == "/api/v1/history":
+                return self._import_history("replace=1" in query.split("&"))
             if path != "/api/v1/bankroll":
                 return self._json(404, {"error": "not found"})
             if not self._authorized():
@@ -121,6 +136,29 @@ def make_handler(cfg: Config):
                 gold = apply_game_bankroll(cfg, chars)
                 current = cfg.bankroll_copper() / GOLD
             self._json(200, {"updated": gold is not None, "bankroll_gold": round(current, 4)})
+
+        def _import_history(self, replace_newer: bool):
+            from wowflip.history import HistoryError, install_history, receive_upload
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if not cfg.api_token or not self._token_ok():
+                self._drain(length)  # so the client sees the answer, not a reset connection
+                if not cfg.api_token:  # never let an open LAN port overwrite the history
+                    return self._json(403, {"error": "set WOWFLIP_API_TOKEN on the server to allow imports"})
+                return self._json(401, {"error": "missing or wrong API token"})
+            upload = None
+            try:
+                upload = receive_upload(cfg, self.rfile, length)
+                info = install_history(cfg, upload, replace_newer)
+            except HistoryError as exc:
+                return self._json(409 if "already has more" in str(exc) else 400, {"error": str(exc)})
+            finally:
+                if upload is not None:
+                    upload.unlink(missing_ok=True)
+            self._json(200, info)
 
     return Handler
 
