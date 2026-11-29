@@ -6,7 +6,7 @@ services:
     container_name: wowflip
     restart: unless-stopped
     ports:
-      - "8787:8787"   # sync helpers on your PCs connect here; do not forward it on your router
+      - "30087:8787"  # CHANGE the first number to any free TrueNAS port; keep 8787. Do not forward it on your router
     environment:
       BLIZZARD_CLIENT_ID: "paste-client-id-here"          # CHANGE: same as on your PC
       BLIZZARD_CLIENT_SECRET: "paste-client-secret-here"  # CHANGE: same as on your PC

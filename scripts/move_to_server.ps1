@@ -5,7 +5,8 @@
 #      so the in-game addon keeps getting the flip list (and your gold goes back to the server)
 #
 # Run from the repository folder, with the server's address and the WOWFLIP_API_TOKEN you put in compose.yaml:
-#   powershell -ExecutionPolicy Bypass -File scripts\move_to_server.ps1 -Server http://truenas.local:8787 -Token "your-token"
+#   powershell -ExecutionPolicy Bypass -File scripts\move_to_server.ps1 -Server http://truenas.local:30087 -Token "your-token"
+# (use your app's host port, or your reverse-proxy address such as https://wowflip.yourdomain.com)
 param(
     [Parameter(Mandatory = $true)][string]$Server,
     [Parameter(Mandatory = $true)][string]$Token,
@@ -23,7 +24,7 @@ Write-Host "Checking the server at $Server ..."
 try {
     $health = Invoke-RestMethod -Uri "$Server/health" -TimeoutSec 15
 } catch {
-    throw "Can't reach $Server. Is the wowflip app running on TrueNAS? If 'truenas.local' doesn't work, use the IP address from the TrueNAS dashboard, e.g. http://192.168.1.50:8787"
+    throw "Can't reach $Server. Is the wowflip app running on TrueNAS? If 'truenas.local' doesn't work, use the IP address from the TrueNAS dashboard, e.g. http://192.168.1.50:30087"
 }
 Write-Host "  Server is up."
 
