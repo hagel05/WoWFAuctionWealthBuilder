@@ -1,0 +1,18 @@
+# WoW Forever flip scanner on TrueNAS (Apps > Discover Apps > ⋮ > Install via YAML).
+# Paste this whole file, then edit every line marked CHANGE.
+services:
+  wowflip:
+    image: ghcr.io/hagel05/wowfauctionwealthbuilder:latest
+    container_name: wowflip
+    restart: unless-stopped
+    ports:
+      - "8787:8787"   # sync helpers on your PCs connect here; do not forward it on your router
+    environment:
+      BLIZZARD_CLIENT_ID: "paste-client-id-here"          # CHANGE: same as on your PC
+      BLIZZARD_CLIENT_SECRET: "paste-client-secret-here"  # CHANGE: same as on your PC
+      WOWFLIP_API_TOKEN: "make-up-a-long-password"        # CHANGE: any long text; your PC uses the same one
+      TZ: "America/Chicago"                               # CHANGE: your time zone (only affects log times)
+    volumes:
+      # The dataset that holds history, reports and logs. Create it first
+      # (Datasets > Add Dataset, name "wowflip", preset "Apps").
+      - /mnt/tank/wowflip:/data   # CHANGE "tank" if your pool has another name

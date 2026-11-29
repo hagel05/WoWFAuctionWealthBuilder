@@ -139,7 +139,7 @@ Nothing else is needed on this PC: every scan updates the addon directly. `wowfl
 
 ### Other PCs, and the TrueNAS setup
 
-When the scanner runs on a server (see "Running in Docker" below), each PC you play on runs the small **sync helper**, which fetches the latest list from the server every 5 minutes and sends your in-game gold back.
+When the scanner runs on a server (see "Running in Docker" below), each PC you play on runs the small **sync helper**, which fetches the latest list from the server every 5 minutes and sends your in-game gold back. On the PC that used to run the scanner, `scripts\move_to_server.ps1` sets this up for you; the steps below are for other PCs.
 
 1. Download **WoWFlipSync** from the latest successful run on the repository's Actions tab (or build it with `scripts\build_sync_exe.ps1`). It contains `WoWFlipSync.exe`, the addon and the install scripts. No Python needed.
 2. Install the addon with `scripts\install_addon.ps1`.
@@ -178,6 +178,7 @@ Above 200g it switches automatically from the **careful** profile (trade goods a
 | `wowflip check` | Test credentials and the Forever API endpoints |
 | `wowflip sync [--loop] [--force]` | Copy the latest flip list into the in-game addon on this PC |
 | `wowflip serve [--with-scanner]` | Run the API that sync helpers on other PCs read from (port 8787) |
+| `wowflip push-history --server URL [--replace]` | Copy this PC's scan history to the server (needs `WOWFLIP_API_TOKEN`) |
 
 ## How flips are scored
 
@@ -206,20 +207,49 @@ Every threshold is a first guess and can be changed in `config.toml`. After a fe
 
 ## Running in Docker (TrueNAS)
 
-The core has no Windows-specific code; everything can be configured with environment variables, and all state lives in one data folder.
+The server image is published to `ghcr.io/hagel05/wowfauctionwealthbuilder:latest` on every push to `main`. The container scans once when it starts and then at :20 every hour, keeps all history in `/data`, and serves the API on port 8787 that the sync helper on your PC reads from. Opening `http://truenas.local:8787/` in a browser shows the latest report.
 
-```bash
-docker build -t wowflip .
-docker run -d --name wowflip --restart unless-stopped \
-  -e BLIZZARD_CLIENT_ID=... -e BLIZZARD_CLIENT_SECRET=... \
-  -e WOWFLIP_API_TOKEN=some-long-random-text \
-  -e TZ=America/Chicago \
-  -p 8787:8787 \
-  -v /mnt/pool/apps/wowflip:/data \
-  wowflip
+### Moving from the Windows PC to TrueNAS
+
+These steps assume TrueNAS SCALE 24.10 or newer (apps run on Docker). Do them in this order, so the PC and the server never both scan.
+
+**1. On the PC: collect what goes into the app.** In PowerShell:
+
+```powershell
+[Environment]::GetEnvironmentVariable("BLIZZARD_CLIENT_ID", "Machine")
+[Environment]::GetEnvironmentVariable("BLIZZARD_CLIENT_SECRET", "Machine")
+[guid]::NewGuid().ToString("N")
 ```
 
-The container scans at :20 every hour, writes reports to `/data/reports`, and serves the API on port 8787 for the sync helpers: `/api/v1/feed` (the flip list), `/api/v1/bankroll` (gold from the game) and `/health`. Opening `http://truenas.local:8787/` in a browser shows the latest HTML report. Keep the port on your home network; do not forward it to the internet. Put an optional `config.toml` and `items_override.csv` in the data folder. Environment variables: `WOWFLIP_REGION`, `WOWFLIP_RULESET_ID`, `WOWFLIP_HOUSE_ID`, `WOWFLIP_BANKROLL_GOLD`, `WOWFLIP_DATA_DIR`, `WOWFLIP_REPORT_DIR`, `WOWFLIP_ITEM_OVERRIDE_CSV`, `WOWFLIP_SCAN_MINUTE`, `WOWFLIP_INCLUDE_COMMODITIES`, `WOWFLIP_CONFIG`, `WOWFLIP_API_TOKEN`, `WOWFLIP_SERVER_PORT`. To move your history from the PC, copy the `data` folder into the volume.
+The first two print your Battle.net credentials (if they print nothing, try `"User"` instead of `"Machine"`). The third makes up a random API token. Keep the window open.
+
+**2. On TrueNAS: create a dataset for the data.** Datasets, select your pool, **Add Dataset**, name it `wowflip`, set **Dataset Preset** to **Apps**, Save. Its path is `/mnt/<pool>/wowflip` (for example `/mnt/tank/wowflip`).
+
+**3. On TrueNAS: install the app.** Apps, **Discover Apps**, the **⋮** menu at the top right, **Install via YAML**. Name it `wowflip`, paste [`compose.yaml`](compose.yaml), and change every line marked `CHANGE`: the two credentials and the token from step 1, your time zone, and the pool name in the volume path. Save. After a minute the app shows **Running**.
+
+Check it from the PC: open `http://truenas.local:8787/health` in a browser. You should see `{"ok": true, ...}`. If `truenas.local` doesn't load, use the IP address shown on the TrueNAS dashboard instead (for example `http://192.168.1.50:8787`) everywhere below.
+
+**4. On the PC: move over in one command.** In PowerShell, in the repository folder:
+
+```powershell
+cd C:\Users\<you>\Workspace\WoWFAuctionWealthBuilder
+powershell -ExecutionPolicy Bypass -File scripts\move_to_server.ps1 -Server http://truenas.local:8787 -Token "<token from step 1>"
+```
+
+The script updates the code, removes the hourly **WoW Flip Scanner** task, uploads `data\wowflip.sqlite` (all your scans, the item cache and sales history) to the server, which rebuilds its flip list from it, saves the server address and token in `.env`, and starts the **WoW Flip Sync** task, which runs at every logon, fetches the list every 5 minutes, writes it into the addon and sends your in-game gold back as the bankroll. The PC's own `data` folder is left alone as a backup.
+
+**5. In game:** `/reload`, then `/flip status` should show a scan from the last hour.
+
+If you ran the app for a while before step 4, the server already has a few scans of its own and refuses to overwrite a longer history; add `-Replace` to the command to replace it anyway. The server keeps its previous database as `wowflip.before-import-<time>.sqlite` in the dataset.
+
+### Settings and maintenance
+
+- **Settings:** put a `config.toml` in the dataset (the same format as `config.example.toml`) to change any rule; the scanner rereads it every hour. Environment variables in the app win over it: `WOWFLIP_REGION`, `WOWFLIP_RULESET_ID`, `WOWFLIP_HOUSE_ID`, `WOWFLIP_BANKROLL_GOLD`, `WOWFLIP_SCAN_MINUTE`, `WOWFLIP_INCLUDE_COMMODITIES`, `WOWFLIP_API_TOKEN`, `WOWFLIP_SERVER_PORT`. An `items_override.csv` goes in the dataset too.
+- **Logs:** Apps, wowflip, **Logs**, or `scan.log` in the dataset.
+- **Updates:** Apps, wowflip, **Update** (or Edit and Save) pulls the latest image.
+- **Security:** keep port 8787 on your home network; do not forward it on your router. History uploads are refused unless `WOWFLIP_API_TOKEN` is set.
+- **Without TrueNAS's app screen:** `docker compose -f compose.yaml up -d` from any machine with Docker, or `docker build -t wowflip .` to build the image yourself.
+- **Copying history by hand** also works: stop the app, put `wowflip.sqlite` from the PC's `data` folder into the dataset, start the app. `wowflip push-history --server URL` does the same over the network.
 
 ## Troubleshooting
 

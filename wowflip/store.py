@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
+
+# Held by a scan and by a history import, so an import never swaps the
+# database file out from under a scan running in the same process.
+DB_LOCK = threading.RLock()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS snapshots (

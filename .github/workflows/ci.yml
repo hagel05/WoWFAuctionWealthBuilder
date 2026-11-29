@@ -38,3 +38,35 @@ jobs:
             scripts/install_sync_task.ps1
             scripts/install_addon.ps1
             addon/
+
+  docker:
+    # Publishes the server image that compose.yaml (TrueNAS) pulls.
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/hagel05/wowfauctionwealthbuilder:latest
+            ghcr.io/hagel05/wowfauctionwealthbuilder:${{ github.sha }}
+
+  docker-build:
+    # On pull requests, only check that the image builds.
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t wowflip-test .
+      - run: docker run --rm wowflip-test wowflip --help

@@ -16,7 +16,7 @@ from wowflip.config import Config, load_config, money
 from wowflip.feed import build_feed, feed_path, write_json_atomic
 from wowflip.report import print_summary, write_reports
 from wowflip.scan import parse_item, run_scan, score
-from wowflip.store import Store
+from wowflip.store import DB_LOCK, Store
 
 log = logging.getLogger("wowflip")
 
@@ -36,26 +36,16 @@ def client_for(cfg: Config) -> BlizzardClient:
     return BlizzardClient(cfg.client_id, cfg.client_secret, cfg.region)
 
 
-# Where Battle.net installs WoW by default; used when [addon] wow_dir isn't set.
-DEFAULT_WOW_DIRS = (
-    r"C:\Program Files (x86)\World of Warcraft",
-    r"C:\Program Files\World of Warcraft",
-)
 
 
 def local_game(cfg: Config):
     """The WoW folder on this PC, when the scanner and the game share a PC."""
     if cfg.addon.sync_url:
         return None
-    from wowflip.addon_sync import WowInstall
-    from wowflip.sync import wow_install
+    from wowflip.sync import default_wow_install, wow_install
 
     if not cfg.addon.wow_dir:
-        for candidate in DEFAULT_WOW_DIRS:
-            if (Path(candidate) / cfg.addon.game_folder).is_dir():
-                log.info("Using the WoW folder at %s ([addon] wow_dir is not set).", candidate)
-                return WowInstall(candidate, cfg.addon.game_folder)
-        return None
+        return default_wow_install(cfg)
     try:
         return wow_install(cfg)
     except FileNotFoundError as exc:
@@ -64,6 +54,11 @@ def local_game(cfg: Config):
 
 
 def scan_once(cfg: Config) -> int:
+    with DB_LOCK:
+        return _scan_once(cfg)
+
+
+def _scan_once(cfg: Config) -> int:
     game = local_game(cfg)
     if game:
         from wowflip.bankroll import apply_game_bankroll
@@ -166,6 +161,23 @@ def cmd_report(cfg: Config, args) -> int:
     return 0
 
 
+def cmd_push_history(cfg: Config, args) -> int:
+    from wowflip.history import HistoryError, push_history
+
+    url = args.server or cfg.addon.sync_url
+    if not url:
+        print("Say where the server is, e.g. `wowflip push-history --server http://truenas.local:8787`.")
+        return 2
+    try:
+        reply = push_history(cfg, url, replace_newer=args.replace)
+    except HistoryError as exc:
+        log.error("History not copied: %s", exc)
+        return 2
+    print(f"The server now has your history: {reply['snapshots']:,} scans over "
+          f"{reply['history_days']:.1f} days. Its flip list was rebuilt from it.")
+    return 0
+
+
 def cmd_bankroll(cfg: Config, args) -> int:
     if args.gold is None:
         print(f"Bankroll: {money(cfg.bankroll_copper())} ({cfg.profile_for(cfg.bankroll_copper()).name} profile)")
@@ -225,6 +237,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--loop", action="store_true", help="keep running, checking every few minutes")
     p.add_argument("--force", action="store_true", help="rewrite the addon data even if unchanged")
     p.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser("push-history", help="copy this PC's scan history to the scanner server")
+    p.add_argument("--server", help="server address, e.g. http://truenas.local:8787 (default: [addon] sync_url)")
+    p.add_argument("--replace", action="store_true", help="replace the server's history even if it has more scans")
+    p.set_defaults(func=cmd_push_history)
 
     p = sub.add_parser("report", help="rebuild the flip list from stored data (no API calls)")
     p.set_defaults(func=cmd_report)

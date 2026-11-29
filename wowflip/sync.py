@@ -13,6 +13,7 @@ import logging
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from wowflip.addon_sync import WowInstall
 from wowflip.bankroll import apply_game_bankroll
@@ -69,8 +70,27 @@ def push_bankroll(cfg: Config, chars: dict) -> None:
         apply_game_bankroll(cfg, chars)
 
 
+# Where Battle.net installs WoW by default; used when [addon] wow_dir isn't set.
+DEFAULT_WOW_DIRS = (
+    r"C:\Program Files (x86)\World of Warcraft",
+    r"C:\Program Files\World of Warcraft",
+)
+
+
+def default_wow_install(cfg: Config) -> WowInstall | None:
+    """WoW in its default install folder, if it is there."""
+    for candidate in DEFAULT_WOW_DIRS:
+        if (Path(candidate) / cfg.addon.game_folder).is_dir():
+            log.info("Using the WoW folder at %s ([addon] wow_dir is not set).", candidate)
+            return WowInstall(candidate, cfg.addon.game_folder)
+    return None
+
+
 def wow_install(cfg: Config) -> WowInstall:
     if not cfg.addon.wow_dir:
+        found = default_wow_install(cfg)
+        if found:
+            return found
         raise SyncError("set [addon] wow_dir in config.toml to your World of Warcraft folder")
     return WowInstall(cfg.addon.wow_dir, cfg.addon.game_folder)
 
