@@ -1,8 +1,12 @@
-# Moves the scanner from this PC to the server (TrueNAS) in one go:
-#   1. stops and removes the hourly "WoW Flip Scanner" task on this PC
-#   2. copies this PC's scan history to the server
-#   3. points this PC at the server and starts the "WoW Flip Sync" helper at every logon,
-#      so the in-game addon keeps getting the flip list (and your gold goes back to the server)
+# Moves the scanner from this PC to the server (TrueNAS):
+#   1. copies this PC's scan history to the server
+#   2. points this PC at the server and starts the "WoW Flip Sync" helper at every logon,
+#      so the in-game addon gets the flip list from the server (and your gold goes back to it)
+#
+# The hourly "WoW Flip Scanner" task on this PC keeps running as a backup until you
+# are happy the server works. It no longer touches the addon. Then turn it off with:
+#   Unregister-ScheduledTask -TaskName "WoW Flip Scanner" -Confirm:$false
+# (or run this script again with -RemoveScannerTask).
 #
 # Run from the repository folder, with the server's address and the WOWFLIP_API_TOKEN you put in compose.yaml:
 #   powershell -ExecutionPolicy Bypass -File scripts\move_to_server.ps1 -Server http://truenas.local:30087 -Token "your-token"
@@ -10,7 +14,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Server,
     [Parameter(Mandatory = $true)][string]$Token,
-    [switch]$Replace
+    [switch]$Replace,
+    [switch]$RemoveScannerTask
 )
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot
@@ -35,7 +40,7 @@ if ($LASTEXITCODE -ne 0) { throw "Couldn't update the code with git (see above).
 & $python -m pip install -q -e .
 
 $task = Get-ScheduledTask -TaskName "WoW Flip Scanner" -ErrorAction SilentlyContinue
-if ($task) {
+if ($task -and $RemoveScannerTask) {
     Write-Host "Removing the hourly 'WoW Flip Scanner' task on this PC ..."
     Stop-ScheduledTask -TaskName "WoW Flip Scanner" -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName "WoW Flip Scanner" -Confirm:$false
@@ -68,5 +73,10 @@ Register-ScheduledTask -TaskName "WoW Flip Sync" -Action $action -Trigger $trigg
 Start-ScheduledTask -TaskName "WoW Flip Sync"
 
 Write-Host ""
-Write-Host "Done. The scanner now runs on the server; this PC only syncs the addon."
+Write-Host "Done. The addon now gets its flip list from the server."
+if (Get-ScheduledTask -TaskName "WoW Flip Scanner" -ErrorAction SilentlyContinue) {
+    Write-Host "This PC's hourly 'WoW Flip Scanner' task still runs as a backup (it no longer updates the addon)."
+    Write-Host "Once you're happy the server works, turn it off with:"
+    Write-Host '  Unregister-ScheduledTask -TaskName "WoW Flip Scanner" -Confirm:$false'
+}
 Write-Host "In game, type /reload, then /flip status. Report in a browser: $Server/"

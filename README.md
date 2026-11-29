@@ -211,7 +211,7 @@ The server image is published to `ghcr.io/hagel05/wowfauctionwealthbuilder:lates
 
 ### Moving from the Windows PC to TrueNAS
 
-These steps assume TrueNAS SCALE 24.10 or newer (apps run on Docker). Do them in this order, so the PC and the server never both scan.
+These steps assume TrueNAS SCALE 24.10 or newer (apps run on Docker). Do them in this order. The PC keeps scanning as a backup until you turn it off in step 6.
 
 **1. On the PC: collect what goes into the app.** In PowerShell:
 
@@ -252,9 +252,17 @@ cd C:\Users\<you>\Workspace\WoWFAuctionWealthBuilder
 powershell -ExecutionPolicy Bypass -File scripts\move_to_server.ps1 -Server http://truenas.local:30087 -Token "<token from step 1>"
 ```
 
-The script updates the code, removes the hourly **WoW Flip Scanner** task, uploads `data\wowflip.sqlite` (all your scans, the item cache and sales history) to the server, which rebuilds its flip list from it, saves the server address and token in `.env`, and starts the **WoW Flip Sync** task, which runs at every logon, fetches the list every 5 minutes, writes it into the addon and sends your in-game gold back as the bankroll. The PC's own `data` folder is left alone as a backup.
+The script updates the code, uploads `data\wowflip.sqlite` (all your scans, the item cache and sales history) to the server, which rebuilds its flip list from it, saves the server address and token in `.env`, and starts the **WoW Flip Sync** task, which runs at every logon, fetches the list every 5 minutes, writes it into the addon and sends your in-game gold back as the bankroll. The PC's own `data` folder is left alone as a backup, and its hourly **WoW Flip Scanner** task keeps running, so you can compare for a few days. It no longer updates the addon once the server address is in `.env`.
 
 **5. In game:** `/reload`, then `/flip status` should show a scan from the last hour.
+
+**6. Once you're happy the server works:** turn the PC's scanner off:
+
+```powershell
+Unregister-ScheduledTask -TaskName "WoW Flip Scanner" -Confirm:$false
+```
+
+To go back to the PC instead, run `Unregister-ScheduledTask -TaskName "WoW Flip Sync" -Confirm:$false` and delete the `WOWFLIP_SYNC_URL` line from `.env`.
 
 If you ran the app for a while before step 4, the server already has a few scans of its own and refuses to overwrite a longer history; add `-Replace` to the command to replace it anyway. The server keeps its previous database as `wowflip.before-import-<time>.sqlite` in the dataset.
 
