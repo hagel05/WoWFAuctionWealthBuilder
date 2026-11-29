@@ -26,7 +26,7 @@ max_new_lookups_per_run = 1000
 [addon]
 # wow_dir = "C:/Program Files (x86)/World of Warcraft"
 # game_folder = "_forever_"
-# sync_url = ""                  # on PCs without the scanner: e.g. "http://truenas.local:8787"
+# sync_url = ""                  # on PCs without the scanner: e.g. "http://truenas.local:30087" or "https://wowflip.example.com"
 # sync_minutes = 5               # how often the sync helper checks for a new scan
 # bankroll_from_game = true
 # bankroll_characters = []       # e.g. ["Matt - Dreamscythe"]; empty = last character at the AH

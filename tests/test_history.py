@@ -94,3 +94,28 @@ def test_server_rejects_a_file_that_is_not_a_scan_database(tmp_path, server):
     assert err.value.code == 400
     assert "not a wowflip scan database" in json.loads(err.value.read())["error"]
     assert not nas.db_path.exists()
+
+
+def test_report_page_needs_the_token_when_one_is_set(tmp_path, server):
+    """The server may sit behind a reverse proxy on the internet."""
+    nas = make(tmp_path, "nas", hours=2)
+    from wowflip.history import rebuild_report
+
+    rebuild_report(nas)
+    url = server(nas)
+    with pytest.raises(urllib.error.HTTPError) as err:
+        urllib.request.urlopen(url + "/")
+    assert err.value.code == 401
+    with pytest.raises(urllib.error.HTTPError):
+        urllib.request.urlopen(url + "/?token=wrong")
+    with urllib.request.urlopen(url + "/?token=s3cret") as r:
+        cookie = r.headers["Set-Cookie"].split(";")[0]
+        assert r.status == 200
+    req = urllib.request.Request(url + "/", headers={"Cookie": cookie})
+    with urllib.request.urlopen(req) as r:
+        assert r.status == 200
+    with urllib.request.urlopen(url + "/health") as r:  # Docker healthcheck stays open
+        assert r.status == 200
+    # Without a token (home network only) the report stays open.
+    with urllib.request.urlopen(server(make(tmp_path, "open", token="")) + "/") as r:
+        assert r.status == 200

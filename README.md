@@ -148,7 +148,7 @@ When the scanner runs on a server (see "Running in Docker" below), each PC you p
    ```toml
    [addon]
    wow_dir = "C:/Program Files (x86)/World of Warcraft"
-   sync_url = "http://truenas.local:8787"
+   sync_url = "http://truenas.local:30087"   # or https://wowflip.yourdomain.com
    ```
 
    If the server has `WOWFLIP_API_TOKEN` set, set the same value as a Windows environment variable on the PC.
@@ -177,7 +177,7 @@ Above 200g it switches automatically from the **careful** profile (trade goods a
 | `wowflip bankroll [gold]` | Show or set your current gold |
 | `wowflip check` | Test credentials and the Forever API endpoints |
 | `wowflip sync [--loop] [--force]` | Copy the latest flip list into the in-game addon on this PC |
-| `wowflip serve [--with-scanner]` | Run the API that sync helpers on other PCs read from (port 8787) |
+| `wowflip serve [--with-scanner]` | Run the API that sync helpers on other PCs read from (port 8787 inside Docker) |
 | `wowflip push-history --server URL [--replace]` | Copy this PC's scan history to the server (needs `WOWFLIP_API_TOKEN`) |
 
 ## How flips are scored
@@ -207,7 +207,7 @@ Every threshold is a first guess and can be changed in `config.toml`. After a fe
 
 ## Running in Docker (TrueNAS)
 
-The server image is published to `ghcr.io/hagel05/wowfauctionwealthbuilder:latest` on every push to `main`. The container scans once when it starts and then at :20 every hour, keeps all history in `/data`, and serves the API on port 8787 that the sync helper on your PC reads from. Opening `http://truenas.local:8787/` in a browser shows the latest report.
+The server image is published to `ghcr.io/hagel05/wowfauctionwealthbuilder:latest` on every push to `main`. The container scans once when it starts and then at :20 every hour, keeps all history in `/data`, and serves the API inside the container on port 8787. You choose which TrueNAS port (the "host port") that appears on; the examples below use `30087`. The addon never sees a port or address, and the sync helper on your PC only knows the one URL you give it, so you can change the port or put the server behind a reverse proxy later by changing that URL.
 
 ### Moving from the Windows PC to TrueNAS
 
@@ -237,19 +237,19 @@ The first two print your Battle.net credentials (if they print nothing, try `"Us
 | | Timezone | yours (only affects log times) |
 | | Environment Variables | **Add** three: `BLIZZARD_CLIENT_ID`, `BLIZZARD_CLIENT_SECRET`, `WOWFLIP_API_TOKEN`, with the values from step 1 |
 | | Restart Policy | Unless Stopped |
-| Network Configuration | Ports | **Add**: Container Port `8787`, Host Port `8787`, TCP |
-| Portal Configuration | | optional: **Add**, name `Report`, port `8787`, gives the app a Web UI button |
+| Network Configuration | Ports | **Add**: Container Port `8787` (always), Host Port any free port, e.g. `30087`, TCP |
+| Portal Configuration | | optional: **Add**, name `Report`, port = your host port, gives the app a Web UI button |
 | Storage Configuration | Storage | **Add**: Type **Host Path**, Mount Path `/data`, Host Path `/mnt/<pool>/wowflip` |
 
 Click **Install**. After a minute the app shows **Running**. The secrets live only in the app's settings on TrueNAS. ([`compose.yaml`](compose.yaml) is the same setup for **Install via YAML** or plain Docker.)
 
-Check it from the PC: open `http://truenas.local:8787/health` in a browser. You should see `{"ok": true, ...}`. If `truenas.local` doesn't load, use the IP address shown on the TrueNAS dashboard instead (for example `http://192.168.1.50:8787`) everywhere below.
+Check it from the PC: open `http://truenas.local:30087/health` (your host port) in a browser. You should see `{"ok": true, ...}`. If `truenas.local` doesn't load, use the IP address shown on the TrueNAS dashboard instead (for example `http://192.168.1.50:30087`) everywhere below.
 
 **4. On the PC: move over in one command.** In PowerShell, in the repository folder:
 
 ```powershell
 cd C:\Users\<you>\Workspace\WoWFAuctionWealthBuilder
-powershell -ExecutionPolicy Bypass -File scripts\move_to_server.ps1 -Server http://truenas.local:8787 -Token "<token from step 1>"
+powershell -ExecutionPolicy Bypass -File scripts\move_to_server.ps1 -Server http://truenas.local:30087 -Token "<token from step 1>"
 ```
 
 The script updates the code, removes the hourly **WoW Flip Scanner** task, uploads `data\wowflip.sqlite` (all your scans, the item cache and sales history) to the server, which rebuilds its flip list from it, saves the server address and token in `.env`, and starts the **WoW Flip Sync** task, which runs at every logon, fetches the list every 5 minutes, writes it into the addon and sends your in-game gold back as the bankroll. The PC's own `data` folder is left alone as a backup.
@@ -263,7 +263,27 @@ If you ran the app for a while before step 4, the server already has a few scans
 - **Settings:** put a `config.toml` in the dataset (the same format as `config.example.toml`) to change any rule; the scanner rereads it every hour. Environment variables in the app win over it: `WOWFLIP_REGION`, `WOWFLIP_RULESET_ID`, `WOWFLIP_HOUSE_ID`, `WOWFLIP_BANKROLL_GOLD`, `WOWFLIP_SCAN_MINUTE`, `WOWFLIP_INCLUDE_COMMODITIES`, `WOWFLIP_API_TOKEN`, `WOWFLIP_SERVER_PORT`. An `items_override.csv` goes in the dataset too.
 - **Logs:** Apps, wowflip, **Logs**, or `scan.log` in the dataset.
 - **Updates:** Apps, wowflip, **Update** (or Edit and Save) pulls the latest image.
-- **Security:** keep port 8787 on your home network; do not forward it on your router. History uploads are refused unless `WOWFLIP_API_TOKEN` is set.
+- **Security:** with `WOWFLIP_API_TOKEN` set, everything except `/health` needs the token: the sync API, history uploads (refused entirely without a token) and the report page (open `/?token=<token>` once in a browser; a cookie remembers it). Do not forward the port on your router; use a reverse proxy with HTTPS instead (below).
+- **Changing the port or address later:** on each PC, edit `WOWFLIP_SYNC_URL=` in the `.env` file in the repository folder, then sign out and in (or restart the "WoW Flip Sync" task).
+
+### Behind Nginx Proxy Manager (HTTPS from anywhere)
+
+The server needs nothing special behind a reverse proxy: it serves everything from `/`, never redirects and doesn't care about forwarded headers. In Nginx Proxy Manager, **Add Proxy Host**:
+
+- **Details:** Domain Names `wowflip.yourdomain.com`, Scheme `http`, Forward Hostname/IP = your TrueNAS IP (e.g. `192.168.1.50`), Forward Port = your host port (e.g. `30087`). Tick **Block Common Exploits**. Leave Websockets off.
+- **SSL:** request a new Let's Encrypt certificate, tick **Force SSL** and **HTTP/2 Support**.
+- **Advanced:** paste the lines below, so a large history upload isn't cut off:
+
+  ```nginx
+  client_max_body_size 0;
+  proxy_read_timeout 300s;
+  proxy_send_timeout 300s;
+  ```
+
+- Don't add an NPM **Access List** with a password: the sync helper sends the API token in the same `Authorization` header that password would use. The token already protects everything except `/health`.
+
+Then use `https://wowflip.yourdomain.com` as the `-Server` in step 4 (or later in `WOWFLIP_SYNC_URL`). The PC on your home network can also keep using the TrueNAS address directly; both work at the same time.
+
 - **Without TrueNAS's app screen:** `docker compose -f compose.yaml up -d` from any machine with Docker, or `docker build -t wowflip .` to build the image yourself.
 - **Copying history by hand** also works: stop the app, put `wowflip.sqlite` from the PC's `data` folder into the dataset, start the app. `wowflip push-history --server URL` does the same over the network.
 

@@ -16,7 +16,10 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import re
 import threading
+from http.cookies import SimpleCookie
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from wowflip.bankroll import apply_game_bankroll
@@ -27,6 +30,13 @@ log = logging.getLogger("wowflip")
 MAX_BODY = 256 * 1024
 
 
+LOCKED_PAGE = (
+    b"<!doctype html><meta charset=utf-8><title>WoW Flip report</title>"
+    b"<p>This report needs the API token. Open this page once as "
+    b"<code>/?token=YOUR_WOWFLIP_API_TOKEN</code>; your browser remembers it after that.</p>"
+)
+
+
 def make_handler(cfg: Config):
     lock = threading.Lock()
 
@@ -34,7 +44,8 @@ def make_handler(cfg: Config):
         server_version = "wowflip"
 
         def log_message(self, fmt, *args):
-            log.info("api %s - %s", self.address_string(), fmt % args)
+            line = re.sub(r"token=[^\s&\"]*", "token=***", fmt % args)
+            log.info("api %s - %s", self.address_string(), line)
 
         def _send(self, code: int, body: bytes, ctype: str = "application/json", extra: dict | None = None):
             self.send_response(code)
@@ -61,6 +72,24 @@ def make_handler(cfg: Config):
             if not ok:
                 self._json(401, {"error": "missing or wrong API token"})
             return ok
+
+        def _report_access(self) -> dict | None:
+            """Headers to send with the report, or None if the viewer may not see it.
+
+            With an API token set, the browser report needs it too (the server may
+            sit behind a reverse proxy on the internet). Open /?token=... once; a
+            cookie remembers it.
+            """
+            if not cfg.api_token:
+                return {}
+            want = cfg.api_token.encode()
+            query = parse_qs(self.path.partition("?")[2]).get("token", [""])[0]
+            if query and hmac.compare_digest(query.encode(), want):
+                return {"Set-Cookie": f"wowflip_token={cfg.api_token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Strict"}
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+            if "wowflip_token" in cookie and hmac.compare_digest(cookie["wowflip_token"].value.encode(), want):
+                return {}
+            return {} if self._token_ok() else None
 
         def _drain(self, length: int) -> None:
             left = min(max(length, 0), 4 * 1024**3)
@@ -105,10 +134,13 @@ def make_handler(cfg: Config):
                     return
                 return self._json(200, feed, {"ETag": etag})
             if path in ("/", "/index.html"):
+                extra = self._report_access()
+                if extra is None:
+                    return self._send(401, LOCKED_PAGE, "text/html; charset=utf-8")
                 report = cfg.report_dir / "latest.html"
                 if report.is_file():
-                    return self._send(200, report.read_bytes(), "text/html; charset=utf-8")
-                return self._send(200, b"<p>No scan has finished yet.</p>", "text/html; charset=utf-8")
+                    return self._send(200, report.read_bytes(), "text/html; charset=utf-8", extra)
+                return self._send(200, b"<p>No scan has finished yet.</p>", "text/html; charset=utf-8", extra)
             self._json(404, {"error": "not found"})
 
         def do_POST(self):
