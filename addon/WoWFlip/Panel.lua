@@ -6,14 +6,15 @@
 -- player's click there is what spends gold (see Trade.lua).
 local ADDON, ns = ...
 
-local ROWS, ROW_H, WIDTH = 12, 34, 340
+local ROWS, ROW_H, WIDTH = 12, 34, 380
 local panel, rows, offset = nil, {}, 0
 
 local function List()
     if not ns.feed then return {} end
     local tab = WoWFlipDB.settings.tab
     if tab == "sell" then return ns.SellList and ns.SellList() or {} end
-    local src = (tab == "vendor" and ns.feed.vendor) or (tab == "snapshot" and ns.feed.snapshot) or ns.feed.flips
+    local src = (tab == "vendor" and ns.feed.vendor) or (tab == "snapshot" and ns.feed.snapshot) or
+        (tab == "hold" and ns.feed.hold) or ns.feed.flips
     local out = {}
     for _, entry in ipairs(src) do
         if not ns.IsDone(entry.item_id) then out[#out + 1] = entry end
@@ -45,7 +46,7 @@ function ns.SearchAH(entry)
     return false
 end
 
-local TAGS = { early = "  |cffffd040early|r", snapshot = "  |cffffa040risky|r" }
+local TAGS = { early = "  |cffffd040early|r", snapshot = "  |cffffa040risky|r", hold = "  |cff80c0ffhold|r" }
 
 local function RowText(entry)
     local market = WoWFlipDB.settings.tab ~= "vendor"
@@ -54,6 +55,10 @@ local function RowText(entry)
         line1 = entry.name .. "  x" .. entry.quantity .. " in bags"
         line2 = "Paid " .. ns.Money(entry.paid_each) .. " each, list at ~" .. ns.Money(entry.relist)
         return line1, line2
+    elseif entry.kind == "hold" then
+        line1 = entry.name .. "  |cff40ff40+" .. ns.Money(entry.profit, true) .. "|r" .. TAGS.hold
+        line2 = "Buy " .. entry.quantity .. " up to " .. ns.Money(entry.buy_max) .. ", sell near " ..
+            ns.Money(entry.relist) .. " later"
     elseif market then
         line1 = entry.name .. "  |cff40ff40+" .. ns.Money(entry.profit, true) .. "|r" .. (TAGS[entry.kind] or "")
         line2 = "Buy " .. entry.quantity .. " up to " .. ns.Money(entry.buy_max) .. ", relist " .. ns.Money(entry.relist)
@@ -86,14 +91,16 @@ function ns.RefreshPanel()
     panel.marketTab:SetText("Market (" .. Count(feed.flips) .. ")")
     panel.snapshotTab:SetText("Snapshot (" .. Count(feed.snapshot) .. ")")
     panel.vendorTab:SetText("Vendor (" .. Count(feed.vendor) .. ")")
+    panel.holdTab:SetText("Hold (" .. Count(feed.hold) .. ")")
     local sellCount = ns.SellList and #ns.SellList() or 0
     panel.sellTab:SetText(sellCount > 0 and ("Sell (" .. sellCount .. ")") or "Sell")
     panel.marketTab:SetEnabled(tab ~= "market")
     panel.snapshotTab:SetEnabled(tab ~= "snapshot")
     panel.vendorTab:SetEnabled(tab ~= "vendor")
+    panel.holdTab:SetEnabled(tab ~= "hold")
     panel.sellTab:SetEnabled(tab ~= "sell")
     local noun = (tab == "vendor" and " vendor flips") or (tab == "snapshot" and " snapshot flips (riskier)") or
-        (tab == "sell" and " to list") or " flips"
+        (tab == "hold" and " reagents to hold") or (tab == "sell" and " to list") or " flips"
 
     if not ns.feed then
         panel.status:SetText("|cffff6060No flip data loaded.|r " .. (ns.dataProblem or "Run a scan, then /reload."))
@@ -120,7 +127,7 @@ function ns.RefreshPanel()
         end
     end
     panel.empty:SetText(tab == "sell" and "Nothing to list. Buy flips here, then collect them from the mailbox."
-        or "Nothing passes the rules this hour.")
+        or (tab == "hold" and "No reagents look ready to climb this hour.") or "Nothing passes the rules this hour.")
     panel.empty:SetShown((ns.feed ~= nil or tab == "sell") and #list == 0)
 end
 
@@ -167,6 +174,12 @@ local function OnRowEnter(row)
     if row.entry.kind == "snapshot" then
         GameTooltip:AddLine("Riskier: priced against the other listings (" .. ns.Money(row.entry.reference) ..
             ") with no sales history, so it may sell slowly.", 1, 0.63, 0.25, true)
+    elseif row.entry.kind == "hold" then
+        GameTooltip:AddLine("Hold: usually sells for about " .. ns.Money(row.entry.reference or 0) ..
+            ". Keep it in the bank and list once the price is back near that; it may take days.", 0.5, 0.75, 1, true)
+        for _, why in ipairs(row.entry.why or {}) do
+            GameTooltip:AddLine("- " .. why, 1, 1, 1)
+        end
     elseif row.entry.kind == "early" then
         GameTooltip:AddLine("Early: under a week of price history, so stricter rules applied.", 1, 0.82, 0.25, true)
     end
@@ -214,7 +227,7 @@ local function Build()
 
     local function Tab(label, key, x)
         local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-        b:SetSize(80, 20)
+        b:SetSize(70, 20)
         -- Small font so labels with counts, e.g. "Snapshot (12)", fit.
         b:SetNormalFontObject("GameFontNormalSmall")
         b:SetHighlightFontObject("GameFontHighlightSmall")
@@ -229,9 +242,10 @@ local function Build()
         return b
     end
     panel.marketTab = Tab("Market", "market", 10)
-    panel.snapshotTab = Tab("Snapshot", "snapshot", 91)
-    panel.vendorTab = Tab("Vendor", "vendor", 172)
-    panel.sellTab = Tab("Sell", "sell", 253)
+    panel.snapshotTab = Tab("Snapshot", "snapshot", 82)
+    panel.vendorTab = Tab("Vendor", "vendor", 154)
+    panel.holdTab = Tab("Hold", "hold", 226)
+    panel.sellTab = Tab("Sell", "sell", 298)
 
     panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     panel.status:SetPoint("TOPLEFT", 12, -58)

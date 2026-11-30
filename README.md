@@ -10,6 +10,7 @@ It is set up for **US, Normal ruleset, Alliance** (house 111), at 20 minutes pas
 
 - **Vendor flips:** listings priced below what a vendor pays for the item, grouped per item and shown only when the total profit is at least 10 silver (`min_vendor_profit`). Buy them and sell to any vendor; there are no auction house fees, so these are risk-free.
 - **Market flips:** listings well below the item's usual price. For each one it lists which listings to buy (quantity at price), what to relist at for 24 hours, the expected profit after the 5% cut and deposits, and how many days it should take to sell.
+- **Reagents to hold:** crafting and spell reagents trading well under their usual price that show signs of climbing back. Buy them, keep them in the bank, and sell once the price recovers (see [Reagents to hold](#reagents-to-hold)).
 - **Skipped deals:** cheap listings that failed a rule, with the reason, so you can see what the scanner is avoiding.
 
 `reports/latest.csv` holds the same list, and `reports/flag_log.csv` keeps every flag ever raised so the rules can be tuned later.
@@ -21,6 +22,7 @@ It is set up for **US, Normal ruleset, Alliance** (house 111), at 20 minutes pas
 | From the first scan | **Vendor flips**, and **snapshot flips** (riskier): an item whose cheapest listings are at least 30% under the median of its other listings. There is no sales history yet, so these use a smaller bankroll share (10% per flip), a 30% ROI floor, need 8+ other listings and never buy more than a quarter of the supply. |
 | From day 2 | **Early market flips**, marked "early": the normal rules, but stricter. At day 2 the discount and ROI floors are 15 points higher, the item must sell twice as often, and a flip may use only half the usual share of bankroll. These ease off day by day. |
 | From day 7 | **Market flips** on the normal rules below. Snapshot flips continue only for items with under 2 days of history, such as ones newly listed. |
+| From day 10 | **Reagents to hold**, judged against each reagent's usual price over 4 weeks. |
 
 ## Setup on Windows
 
@@ -94,6 +96,7 @@ The **WoWFlip** addon shows the flip list in game. When you open the Auction Hou
 - **Market** tab: each flip with what to buy (quantity and the most to pay per unit), what to relist at, and the profit after fees. Hover a row to see the exact listings to buy.
 - **Snapshot** tab: the riskier flips judged from current listings only (tagged "risky"). Hover a row to see what the other listings ask. Early market flips show an "early" tag on the Market tab.
 - **Vendor** tab: listings under what a vendor pays.
+- **Hold** tab: reagents to buy now and sell later, tagged "hold". Each row shows the most to pay and the price to sell near once it recovers; hover it for the usual price and the reasons it was picked. Buy works as for flips, capped at 10% of your bankroll per reagent. Bought reagents show up on the Sell tab; list them when the price is back.
 - **Click** a row to search for it in Blizzard's Auction House window. **Right-click** a row to cross it off until the next scan.
 - A cost shown in red means you do not have that much gold on you.
 
@@ -195,6 +198,25 @@ The rules follow the "Flip scoring rules" doc. In short, per unit, with B = buy 
 The early and snapshot rules are under `[market]` in `config.toml` (`ramp_start_days`, `ramp_extra_discount`, `snapshot_flips = false` to turn snapshot flips off, and so on).
 
 Every threshold is a first guess and can be changed in `config.toml`. After a few weeks, compare `reports/flag_log.csv` with what actually sold and tune them.
+
+## Reagents to hold
+
+Flips sell again within a day or two at today's market price. Holds are slower: a reagent is bought while it is unusually cheap and sold when its price climbs back to normal, which can take days. The scanner flags one when all of these are true:
+
+- It is a reagent (item class Trade Goods, Reagent or Tradeskill) and not soulbound.
+- It has at least 10 days of history and sells at least 3 a day, so it will be easy to sell later.
+- The listings to buy are at least 20% under its **usual price**: the median hourly cheapest price over 28 days.
+- It is not still dropping fast (the last 2 days are not more than 10% under days 3 to 7).
+- At least **two** signs that it will climb:
+  - **Supply drying up:** units listed over the last 3 days are 20% or more under the usual amount.
+  - **Sales rising:** sales per day over the last week are 20% or more above the weeks before.
+  - **Price bouncing:** the last 24 hours are 5% or more above the cheapest day this week.
+  - **Watch list:** the item is in `hold_watch_items`. The API can't know what upcoming content will need, so if you hear a reagent will matter (a new phase, raid or recipe), add its item id there.
+- After the 5% cut, it still makes 25% ROI and 50s per pick when sold just under the usual price, counting the deposit as if half of the relists expire.
+
+To keep most of your gold free for quick flips, each pick may use at most 10% of your bankroll and all picks together at most 30%. If an item is also a flip this hour, it is listed as a flip only. Picks are ranked by expected profit, weighted by how many signs agree and how steady the price is.
+
+All of these are first guesses and live under `[market]` in `config.toml` (`hold_min_discount`, `hold_pick_share`, `hold_watch_items`, `hold_picks = false` to turn them off, and so on).
 
 ## Things to know
 

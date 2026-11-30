@@ -36,10 +36,16 @@ def build_feed(result: ScanResult, cfg: Config) -> dict:
             row["days_to_sell"] = round(f.days_to_sell, 1)
         if f.kind == "snapshot":
             row["reference"] = int(round(f.reference))  # what the other listings ask
+        if f.kind == "hold":
+            row["reference"] = int(round(f.reference))  # its usual price
+            row["why"] = f.why  # the signals, e.g. "supply down 35%"
+            # The Buy button spends at most the per-pick share of the bankroll.
+            row["max_cost"] = int(cfg.market.hold_pick_share * result.bankroll)
         return row
 
     flips = [flip_row(f) for f in result.flips]
     snapshot = [flip_row(f) for f in result.snapshots[:100]]
+    hold = [flip_row(f) for f in result.holds[:50]]
 
     # One row per item: buy every listing under what a vendor pays.
     vendor: dict[int, dict] = {}
@@ -71,6 +77,8 @@ def build_feed(result: ScanResult, cfg: Config) -> dict:
         # Riskier flips judged from current listings only (items with no history yet).
         "snapshot": snapshot,
         "vendor": vendor_rows[:100],
+        # Reagents to buy and hold until they climb back to their usual price.
+        "hold": hold,
         # item id -> [market value in copper, units sold per day]
         "prices": {str(i): [int(round(mv)), round(ds, 1)] for i, (mv, ds) in sorted(result.prices.items())},
     }

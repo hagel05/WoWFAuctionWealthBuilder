@@ -110,6 +110,31 @@ class Market:
     snapshot_flip_share: float = 0.10  # of bankroll per flip
     snapshot_max_unit_share: float = 0.25  # buy at most this share of the units listed
     snapshot_sell_chance: float = 0.5  # assumed chance a relist sells, for deposit risk
+    # Reagents to hold: crafting and spell reagents trading well under their
+    # usual (4-week) price with signs of climbing back: supply drying up, sales
+    # picking up, price bouncing off its low. Bought to sell when the price
+    # recovers, which may take days. All values are guesses.
+    hold_picks: bool = True
+    hold_classes: tuple[str, ...] = ("Trade Goods", "Reagent", "Tradeskill")
+    hold_baseline_days: float = 28  # "usual price" window
+    hold_min_history_days: float = 10
+    hold_min_discount: float = 0.20  # buy price at least this far under the usual price
+    hold_min_roi: float = 0.25  # after the AH cut and deposit risk
+    hold_min_daily_sales: float = 3  # must be easy to sell later
+    hold_sales_floor: float = 0.5  # count sales at >= this share of the usual price
+    hold_min_seen_share: float = 0.60
+    hold_min_signals: int = 2  # of: supply drying up, sales rising, price bouncing, watch list
+    hold_supply_drop: float = 0.20  # units listed (last 3 days) this far under the usual amount
+    hold_demand_rise: float = 0.20  # sales rate (last 7 days) this far over the weeks before
+    hold_bounce: float = 0.05  # last 24h price this far over the lowest day this week
+    hold_falling_knife: float = 0.10  # skip if the last 2 days are this far under days 3-7
+    hold_max_days_of_sales: float = 3  # buy at most this many days of the item's sales
+    hold_sell_chance: float = 0.5  # assumed chance a relist sells, for deposit risk
+    hold_pick_share: float = 0.10  # of bankroll per pick
+    hold_budget_share: float = 0.30  # of bankroll across all picks, so most gold stays liquid
+    # Item ids you expect to climb (e.g. needed by upcoming content); being on
+    # this list counts as one signal.
+    hold_watch_items: tuple[int, ...] = ()
     balanced_at_gold: float = 200
     keep_days: float = 30  # prune history older than this
 
