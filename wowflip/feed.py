@@ -67,6 +67,8 @@ def build_feed(result: ScanResult, cfg: Config) -> dict:
         # Most one flip may cost (bankroll share for this profile); the addon's
         # Buy button never spends more than this per item.
         "max_flip_cost": int(cfg.profile_for(result.bankroll).max_flip_share * result.bankroll),
+        # The addon's in-game scan rebuilds vendor flips with the same floor.
+        "min_vendor_profit": cfg.market.min_vendor_profit,
         "flips": flips,
         # Riskier flips judged from current listings only (items with no history yet).
         "snapshot": snapshot,
