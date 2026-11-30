@@ -213,8 +213,9 @@ class Flip:
     sell_chance: float = 0.0
     volatility: float = 0.0
     score: float = 0.0
-    kind: str = "market"  # market | early (ramp rules) | snapshot (no history)
-    reference: float = 0.0  # snapshot only: median price of the other listings
+    kind: str = "market"  # market | early (ramp rules) | snapshot (no history) | hold (reagent to hold)
+    reference: float = 0.0  # snapshot: median price of the other listings; hold: usual price
+    why: list[str] = field(default_factory=list)  # hold: the signals that flagged it
 
     @property
     def quantity(self) -> int:

@@ -64,6 +64,23 @@ max_new_lookups_per_run = 1000
 # snapshot_min_auctions = 8
 # snapshot_flip_share = 0.10
 # snapshot_max_unit_share = 0.25
+# Reagents to hold (buy under the usual price, sell when it recovers). See README.
+# hold_picks = true
+# hold_classes = ["Trade Goods", "Reagent", "Tradeskill"]
+# hold_baseline_days = 28      # "usual price" = median cheapest price over this many days
+# hold_min_history_days = 10
+# hold_min_discount = 0.20     # buy at least 20% under the usual price
+# hold_min_roi = 0.25
+# hold_min_daily_sales = 3
+# hold_min_signals = 2         # supply down, sales up, price bouncing, watch list
+# hold_supply_drop = 0.20
+# hold_demand_rise = 0.20
+# hold_bounce = 0.05
+# hold_falling_knife = 0.10    # skip while the price is still dropping this fast
+# hold_max_days_of_sales = 3
+# hold_pick_share = 0.10       # of bankroll per reagent
+# hold_budget_share = 0.30     # of bankroll across all reagents to hold
+# hold_watch_items = []        # item ids you expect to climb, e.g. [10940, 11083]
 # balanced_at_gold = 200      # switch from careful to balanced above this bankroll
 
 # Buy rules while bankroll is under balanced_at_gold. Money is in copper

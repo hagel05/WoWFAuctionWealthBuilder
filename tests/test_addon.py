@@ -28,11 +28,15 @@ def sample_result(taken_at=1_800_000_000):
                 roi=0.54, days_to_sell=1.23)
     snap = Flip(item_id=2589, name="Linen Cloth", target=95, mv=100, buys=[Buy(50, 20, 35.0)],
                 net_profit=700, cost=1000, roi=0.7, days_to_sell=float("nan"), kind="snapshot", reference=100)
+    hold = Flip(item_id=10940, name="Strange Dust", target=9700, mv=10000, buys=[Buy(7000, 2, 1915.0)],
+                net_profit=3830, cost=14000, roi=0.27, days_to_sell=float("nan"), kind="hold", reference=10000,
+                why=["30% under its usual price", "supply down 40%", "sales up 100%"])
     return ScanResult(
         taken_at=taken_at, changed=True, listings=100, sales_found=3, history_days=8.2,
         bankroll=30 * GOLD, profile="careful", flips=[flip],
         vendor=[VendorFlip(2770, "Copper Ore", 40, 5, 50, cost=200), VendorFlip(2770, "Copper Ore", 45, 2, 50, cost=90)],
         snapshots=[snap],
+        holds=[hold],
         prices={2447: (2000.4, 12.34), 2770: (60.0, 40.0)},
     )
 

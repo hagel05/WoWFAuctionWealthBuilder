@@ -48,7 +48,7 @@ def write_reports(result: ScanResult, cfg: Config) -> Path:
         w = csv.writer(fh)
         w.writerow(["kind", "item_id", "item", "buy_listings", "quantity", "cost_copper",
                     "relist_at_copper", "net_profit_copper", "roi", "days_to_sell", "score"])
-        for f in result.flips + result.snapshots:
+        for f in result.flips + result.snapshots + result.holds:
             w.writerow([_kind(f), f.item_id, f.name, _buys_text(f), f.quantity, f.cost,
                         round(f.target), round(f.net_profit), round(f.roi, 3),
                         _days(f, 2), round(f.score)])
@@ -64,7 +64,7 @@ def write_reports(result: ScanResult, cfg: Config) -> Path:
         if new:
             w.writerow(["scanned_at", "kind", "item_id", "item", "quantity", "max_buy_copper",
                         "relist_at_copper", "net_profit_copper", "profile"])
-        for f in result.flips + result.snapshots:
+        for f in result.flips + result.snapshots + result.holds:
             w.writerow([stamp, _kind(f), f.item_id, f.name, f.quantity, f.max_price,
                         round(f.target), round(f.net_profit), result.profile])
         for v in result.vendor:
@@ -140,6 +140,30 @@ def render_html(result: ScanResult, cfg: Config, stamp: str) -> str:
         if vrows else "<p>None this hour.</p>"
     )
 
+    m = cfg.market
+    hrows = [
+        "<tr>"
+        f"<td class=num>{i}</td><td>{e(f.name)}<br><small>{e('; '.join(f.why))}</small></td>"
+        f"<td>{e(_buys_text(f))}</td><td class=num>{money(f.cost)}</td>"
+        f"<td class=num>{money(f.reference)}</td><td class=num>{money(f.target)}</td>"
+        f"<td class=num>{money(f.net_profit)}</td><td class=num>{f.roi:.0%}</td></tr>"
+        for i, f in enumerate(result.holds, 1)
+    ]
+    hold_html = (
+        f"<p>Crafting and spell reagents trading at least {m.hold_min_discount:.0%} under their usual "
+        f"{m.hold_baseline_days:g}-day price, with signs of climbing back. Buy, keep them in the bank, and list "
+        "once the price is back near its usual level; that can take days. Capped at "
+        f"{m.hold_pick_share:.0%} of bankroll per pick and {m.hold_budget_share:.0%} in total. "
+        "Profit assumes half of the relists expire.</p>"
+        "<div class=wrap><table><tr><th class=num>#</th><th>Item (why)</th>"
+        "<th>Buy these listings (qty @ unit price)</th><th class=num>Cost</th><th class=num>Usual price</th>"
+        "<th class=num>Sell at (each)</th><th class=num>Expected profit</th><th class=num>ROI</th></tr>"
+        + "".join(hrows) + "</table></div>"
+        if hrows else
+        (f"<p>Needs {m.hold_min_history_days:g} days of price history first.</p>"
+         if result.history_days < m.hold_min_history_days else "<p>None this hour.</p>")
+    )
+
     mrows = [f"<tr><td>{e(n)}</td><td>{e(r)}</td></tr>" for n, r in result.near_misses]
     miss_html = (
         "<details><summary>Cheap listings that were skipped, and why</summary><div class=wrap><table>"
@@ -161,6 +185,8 @@ bankroll {money(result.bankroll)} ({e(result.profile)} profile)</div>
 {miss_html}
 <h2>Snapshot flips (riskier, no price history yet)</h2>
 {snap_html}
+<h2>Reagents to hold (buy low, sell when the price recovers)</h2>
+{hold_html}
 </body></html>
 """
 
@@ -169,7 +195,8 @@ def print_summary(result: ScanResult, report_path: Path) -> None:
     print(
         f"Scan done: {result.listings:,} listings, {len(result.flips)} market flips, "
         f"{len(result.snapshots)} snapshot flips, "
-        f"{len(result.vendor)} vendor flips, {result.history_days:.1f} days of history, "
+        f"{len(result.vendor)} vendor flips, {len(result.holds)} reagents to hold, "
+        f"{result.history_days:.1f} days of history, "
         f"bankroll {money(result.bankroll)} ({result.profile})."
     )
     for f in result.flips[:10]:
@@ -177,6 +204,9 @@ def print_summary(result: ScanResult, report_path: Path) -> None:
     for f in result.snapshots[:5]:
         print(f"  [snapshot] {f.name}: buy {_buys_text(f)}, relist at {money(f.target)}, "
               f"profit {money(f.net_profit)} (riskier)")
+    for f in result.holds[:5]:
+        print(f"  [hold] {f.name}: buy {_buys_text(f)}, sell near {money(f.target)} when it recovers, "
+              f"profit {money(f.net_profit)} ({'; '.join(f.why)})")
     for v in result.vendor[:5]:
         print(f"  [vendor] {v.name}: {v.quantity} up to {money(v.unit_price)} each, profit {money(v.profit)}")
     print(f"Report: {report_path.resolve()}")

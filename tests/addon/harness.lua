@@ -115,6 +115,18 @@ ns.RefreshPanel()
 check(WoWFlipPanel.vendorTab._text == "Vendor (" .. #ns.feed.vendor .. ")", "vendor tab shows its count: " ..
     tostring(WoWFlipPanel.vendorTab._text))
 check(WoWFlipPanel.marketTab._text:find("^Market %("), "market tab shows its count")
+-- Reagents to hold: own tab, tooltip lines, their own (smaller) spending cap.
+local hold = ns.feed.hold[1]
+check(hold and hold.kind == "hold" and hold.reference == 10000 and #hold.why == 3, "feed has a hold pick")
+local hlines = ns.TooltipLines(hold.item_id)
+check(#hlines == 2 and hlines[1]:find("Hold:") and hlines[2]:find("supply down"), "hold tooltip lines")
+WoWFlipDB.settings.tab = "hold"
+check(#ns.PanelList() == #ns.feed.hold, "hold tab lists reagents to hold")
+ns.RefreshPanel()
+check(WoWFlipPanel.holdTab._text == "Hold (1)", "hold tab shows its count: " .. tostring(WoWFlipPanel.holdTab._text))
+check(WoWFlipPanel.status._text:find("reagents to hold"), "status names holds")
+check(hold.max_cost == 30000, "hold carries its own cap: " .. tostring(hold.max_cost))
+WoWFlipDB.settings.tab = "market"
 
 ---------------------------------------------------------------------------
 -- Buy, list and collect (stubbed C_AuctionHouse)

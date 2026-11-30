@@ -80,13 +80,14 @@ local function Search(itemID)
 end
 
 local function Limits(entry)
-    local cap = (ns.feed and ns.feed.max_flip_cost) or math.huge
+    -- Reagents to hold carry their own (smaller) cap; flips use the feed's.
+    local cap = entry.max_cost or (ns.feed and ns.feed.max_flip_cost) or math.huge
     if cap <= 0 then cap = math.huge end
     return entry.quantity or 0, entry.buy_max or 0, math.min(cap, Gold()), cap
 end
 
 -- What stopped a plan from buying anything, in plain words.
-local function WhyNothing(cheapest, unitMax, room)
+local function WhyNothing(cheapest, unitMax, room, cap)
     if not cheapest then return "There are no listings from other players right now." end
     if cheapest > unitMax then
         return "The cheapest is now " .. ns.Money(cheapest) .. " each, above this flip's limit of " ..
@@ -94,7 +95,7 @@ local function WhyNothing(cheapest, unitMax, room)
     end
     if room < cheapest then
         return "Not enough gold: you have " .. ns.Money(Gold()) .. " and the flip limit is " ..
-            ns.Money((ns.feed and ns.feed.max_flip_cost) or 0) .. "."
+            ns.Money((cap and cap < math.huge and cap) or 0) .. "."
     end
     return "Nothing fits this flip's limits."
 end
@@ -142,7 +143,9 @@ local function FinishBuy()
     if not p then return end
     if (p.boughtQty or 0) > 0 then
         if ns.feed and ns.IsDone and not ns.IsDone(p.itemID) then ns.ToggleDone(p.itemID) end
-        local where = p.entry.vendor_price and "then sell them to any vendor." or
+        local where = (p.entry.vendor_price and "then sell them to any vendor.") or
+            (p.entry.kind == "hold" and ("keep them until the price is back near " .. ns.Money(p.entry.relist) ..
+                ", then list them from the Sell tab.")) or
             "then list them from the Sell tab."
         Say("Bought " .. p.name, "Bought " .. p.boughtQty .. " for " .. ns.Money(p.spent) .. ".\n\n" ..
             "They arrive in your mailbox: use Collect AH mail there, " .. where)
@@ -173,7 +176,7 @@ end
 
 local function ShowCommodityPlan(itemID)
     local p, api = pending, API()
-    local limitQty, unitMax, room = Limits(p.entry)
+    local limitQty, unitMax, room, cap = Limits(p.entry)
     local rows, cheapest = {}, nil
     for i = 1, (api.GetNumCommoditySearchResults(itemID) or 0) do
         local r = api.GetCommoditySearchResultInfo(itemID, i)
@@ -187,7 +190,7 @@ local function ShowCommodityPlan(itemID)
     end
     local _, qty, cost = ns.PlanBuy(rows, limitQty, unitMax, room)
     if qty == 0 then
-        return Say("Nothing to buy", WhyNothing(cheapest, unitMax, room))
+        return Say("Nothing to buy", WhyNothing(cheapest, unitMax, room, cap))
     end
     p.qty, p.estimate, p.stage = qty, cost, "planned"
     local body = "Buy " .. qty .. " x " .. p.name .. "\n" ..
@@ -279,7 +282,7 @@ end
 
 local function ShowItemPlan(itemKey)
     local p, api = pending, API()
-    local limitQty, unitMax, room = Limits(p.entry)
+    local limitQty, unitMax, room, cap = Limits(p.entry)
     local rows, cheapest = {}, nil
     for i = 1, (api.GetNumItemSearchResults(itemKey) or 0) do
         local r = api.GetItemSearchResultInfo(itemKey, i)
@@ -292,7 +295,7 @@ local function ShowItemPlan(itemKey)
     end
     local chosen = ns.PlanBuy(rows, limitQty, unitMax, room)
     if #chosen == 0 then
-        return Say("Nothing to buy", WhyNothing(cheapest, unitMax, room))
+        return Say("Nothing to buy", WhyNothing(cheapest, unitMax, room, cap))
     end
     p.plan = {}
     for _, c in ipairs(chosen) do
@@ -359,7 +362,8 @@ function ns.SellList()
         if not rec.vendor and (rec.qty or 0) > 0 then
             local have = BagCount(itemID)
             if have > 0 then
-                local flip = ns.flipsByItem[itemID] or (ns.snapshotByItem and ns.snapshotByItem[itemID])
+                local flip = ns.flipsByItem[itemID] or (ns.snapshotByItem and ns.snapshotByItem[itemID]) or
+                    (ns.holdByItem and ns.holdByItem[itemID])
                 out[#out + 1] = {
                     item_id = itemID,
                     name = rec.name or ItemName(itemID),

@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from wowflip.config import Config
+from wowflip.holds import evaluate_hold, is_reagent, within_budget
 from wowflip.scoring import (
     Flip,
     VendorFlip,
@@ -129,6 +130,8 @@ class ScanResult:
     vendor: list[VendorFlip] = field(default_factory=list)
     # Riskier flips judged from the current listings only (items without history).
     snapshots: list[Flip] = field(default_factory=list)
+    # Reagents to buy and hold until their price recovers (see holds.py).
+    holds: list[Flip] = field(default_factory=list)
     items_looked_up: int = 0
     items_missing: int = 0
     near_misses: list[tuple[str, str]] = field(default_factory=list)
@@ -181,9 +184,20 @@ def score(store: Store, cfg: Config, now: int, listings: list[Listing] | None = 
         items_missing=sum(1 for i in items.values() if i.status == "missing"),
     )
 
+    hold_since = now - int(market.hold_baseline_days * DAY)
+    hold_windows = store.sales_windows(hold_since) if market.hold_picks else []
+    holds = []
+
     misses = []
     for item_id, group in group_by_item(listings).items():
         info = items.get(item_id)
+        if market.hold_picks and is_reagent(info, market):
+            pick, _ = evaluate_hold(
+                item_id, store.item_history(item_id, hold_since), store.item_sales_timed(item_id, hold_since),
+                hold_windows, group, info, market, profile, bankroll, now,
+            )
+            if pick:
+                holds.append(pick)
         result.vendor.extend(vendor_flips(group, info, market.min_vendor_profit, bankroll))
         history = store.item_history(item_id, since)
         m = None
@@ -208,6 +222,9 @@ def score(store: Store, cfg: Config, now: int, listings: list[Listing] | None = 
     result.flips.sort(key=lambda f: f.score, reverse=True)
     result.vendor.sort(key=lambda v: v.profit, reverse=True)
     result.snapshots.sort(key=lambda f: f.score, reverse=True)
+    # An item that is a quick flip right now is better flipped than held.
+    flipped = {f.item_id for f in result.flips + result.snapshots}
+    result.holds = within_budget([h for h in holds if h.item_id not in flipped], market, bankroll)
     misses.sort(reverse=True)
     result.near_misses = [(name, reason) for _, name, reason in misses[:15]]
     return result

@@ -21,6 +21,13 @@ function ns.TooltipLines(itemID)
         lines[#lines + 1] = GREY .. "Others list at " .. ns.Money(s.reference or 0, true) ..
             "; no sales history yet, so it may sell slowly|r"
     end
+    local h = ns.holdByItem and ns.holdByItem[itemID]
+    if h and not f and not s then
+        lines[#lines + 1] = "|cff80c0ffHold:|r buy up to " .. ns.Money(h.buy_max) .. " each (" .. h.quantity ..
+            "), sell near " .. ns.Money(h.relist) .. " once it recovers"
+        lines[#lines + 1] = GREY .. "Usually " .. ns.Money(h.reference or 0, true) ..
+            (h.why and #h.why > 1 and ("; " .. table.concat(h.why, ", ", 2)) or "") .. "|r"
+    end
     local v = ns.vendorByItem[itemID]
     if v then
         lines[#lines + 1] = GREEN .. "Vendor flip:|r anything under " .. ns.Money(v.vendor_price) ..

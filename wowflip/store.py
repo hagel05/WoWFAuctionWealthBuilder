@@ -150,6 +150,20 @@ class Store:
             (item_id, since),
         ).fetchall()
 
+    def item_sales_timed(self, item_id: int, since: int):
+        """[(taken_at, unit_price, quantity)] of inferred sales, oldest first."""
+        return self.db.execute(
+            """SELECT s.taken_at, x.unit_price, x.quantity FROM sales x JOIN snapshots s ON s.id = x.snapshot_id
+               WHERE x.item_id = ? AND s.taken_at >= ? ORDER BY s.taken_at""",
+            (item_id, since),
+        ).fetchall()
+
+    def sales_windows(self, since: int):
+        """[(taken_at, sales_window_secs)] per snapshot, oldest first."""
+        return self.db.execute(
+            "SELECT taken_at, sales_window_secs FROM snapshots WHERE taken_at >= ? ORDER BY taken_at", (since,)
+        ).fetchall()
+
     def prune(self, before: int) -> None:
         old = "SELECT id FROM snapshots WHERE taken_at < ?"
         self.db.execute(f"DELETE FROM item_hourly WHERE snapshot_id IN ({old})", (before,))
