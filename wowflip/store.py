@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     taken_at INTEGER NOT NULL,          -- unix seconds
     fingerprint TEXT NOT NULL,
     listings INTEGER NOT NULL,
-    sales_window_secs INTEGER NOT NULL  -- time covered by sales inference (0 if none)
+    sales_window_secs INTEGER NOT NULL, -- time covered by sales inference (0 if none)
+    source TEXT NOT NULL DEFAULT 'api'  -- api (hourly scan) | addon (scan from the game)
 );
 CREATE INDEX IF NOT EXISTS snapshots_taken ON snapshots(taken_at);
 
@@ -92,22 +93,35 @@ class Store:
             path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
         self.db.executescript(SCHEMA)
+        cols = {row[1] for row in self.db.execute("PRAGMA table_info(snapshots)")}
+        if "source" not in cols:  # databases from before in-game scans
+            self.db.execute("ALTER TABLE snapshots ADD COLUMN source TEXT NOT NULL DEFAULT 'api'")
+            self.db.commit()
 
     def close(self) -> None:
         self.db.close()
 
     # -- snapshots ----------------------------------------------------------
-    def last_snapshot(self):
+    def last_snapshot(self, source: str = "api"):
+        """The newest snapshot from one source. Sales are inferred between API scans only."""
         return self.db.execute(
-            "SELECT id, taken_at, fingerprint FROM snapshots ORDER BY taken_at DESC LIMIT 1"
+            "SELECT id, taken_at, fingerprint FROM snapshots WHERE source = ? ORDER BY taken_at DESC LIMIT 1",
+            (source,),
         ).fetchone()
 
-    def add_snapshot(self, taken_at: int, fingerprint: str, listings: int, sales_window_secs: int) -> int:
+    def add_snapshot(
+        self, taken_at: int, fingerprint: str, listings: int, sales_window_secs: int, source: str = "api"
+    ) -> int:
         cur = self.db.execute(
-            "INSERT INTO snapshots(taken_at, fingerprint, listings, sales_window_secs) VALUES (?,?,?,?)",
-            (taken_at, fingerprint, listings, sales_window_secs),
+            "INSERT INTO snapshots(taken_at, fingerprint, listings, sales_window_secs, source) VALUES (?,?,?,?,?)",
+            (taken_at, fingerprint, listings, sales_window_secs, source),
         )
         return int(cur.lastrowid)
+
+    def has_snapshot(self, taken_at: int, source: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM snapshots WHERE taken_at = ? AND source = ?", (taken_at, source)
+        ).fetchone() is not None
 
     def snapshot_count(self, since: int) -> int:
         return self.db.execute("SELECT COUNT(*) FROM snapshots WHERE taken_at >= ?", (since,)).fetchone()[0]

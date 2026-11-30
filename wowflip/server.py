@@ -4,6 +4,8 @@
     GET  /health            {"ok": true, "feed_age_minutes": ...}
     GET  /api/v1/feed       the latest flip feed (JSON)
     POST /api/v1/bankroll   {"characters": {"Name - Realm": {"gold": copper, "seen": epoch}}}
+    POST /api/v1/addon-scan {"scans": [...]}: Auction House scans made in game, from
+                            WoWFlipDB.scans (see addon_scan.py); added to the history
     POST /api/v1/history    a wowflip.sqlite file, to import a PC's scan history
                             (needs WOWFLIP_API_TOKEN; `wowflip push-history`)
 
@@ -147,6 +149,8 @@ def make_handler(cfg: Config):
             path, _, query = self.path.partition("?")
             if path == "/api/v1/history":
                 return self._import_history("replace=1" in query.split("&"))
+            if path == "/api/v1/addon-scan":
+                return self._addon_scan()
             if path != "/api/v1/bankroll":
                 return self._json(404, {"error": "not found"})
             if not self._authorized():
@@ -168,6 +172,28 @@ def make_handler(cfg: Config):
                 gold = apply_game_bankroll(cfg, chars)
                 current = cfg.bankroll_copper() / GOLD
             self._json(200, {"updated": gold is not None, "bankroll_gold": round(current, 4)})
+
+        def _addon_scan(self):
+            from wowflip.addon_scan import MAX_SCAN_BODY, import_scans
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if cfg.api_token and not self._token_ok():
+                self._drain(length)
+                return self._json(401, {"error": "missing or wrong API token"})
+            if length < 0 or length > MAX_SCAN_BODY:
+                self._drain(length)
+                return self._json(413, {"error": "body too large"})
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                scans = body["scans"]
+                if not isinstance(scans, list):
+                    raise TypeError
+            except (ValueError, KeyError, TypeError):
+                return self._json(400, {"error": 'expected {"scans": [...]}'})
+            self._json(200, import_scans(cfg, scans))
 
         def _import_history(self, replace_newer: bool):
             from wowflip.history import HistoryError, install_history, receive_upload

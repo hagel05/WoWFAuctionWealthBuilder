@@ -30,6 +30,7 @@ max_new_lookups_per_run = 1000
 # sync_minutes = 5               # how often the sync helper checks for a new scan
 # bankroll_from_game = true
 # bankroll_characters = []       # e.g. ["Matt - Dreamscythe"]; empty = last character at the AH
+# scan_faction = "Alliance"      # in-game scans (Scan button) are used only from this faction's AH; "" = any
 
 # API for sync helpers on other PCs (`wowflip serve`). Set WOWFLIP_API_TOKEN
 # in the environment on the server and on each PC to require a shared secret.
