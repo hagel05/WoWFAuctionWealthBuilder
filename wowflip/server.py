@@ -147,7 +147,7 @@ def make_handler(cfg: Config):
             path, _, query = self.path.partition("?")
             if path == "/api/v1/history":
                 return self._import_history("replace=1" in query.split("&"))
-            if path != "/api/v1/bankroll":
+            if path not in ("/api/v1/bankroll", "/api/v1/vendor-prices"):
                 return self._json(404, {"error": "not found"})
             if not self._authorized():
                 return
@@ -157,6 +157,8 @@ def make_handler(cfg: Config):
                 length = -1
             if length < 0 or length > MAX_BODY:
                 return self._json(413, {"error": "body too large"})
+            if path == "/api/v1/vendor-prices":
+                return self._vendor_prices(length)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
                 chars = body["characters"]
@@ -168,6 +170,21 @@ def make_handler(cfg: Config):
                 gold = apply_game_bankroll(cfg, chars)
                 current = cfg.bankroll_copper() / GOLD
             self._json(200, {"updated": gold is not None, "bankroll_gold": round(current, 4)})
+
+        def _vendor_prices(self, length: int):
+            """Vendor sell prices the addon read in game: {"prices": {"item id": [copper, seen_at]}}."""
+            from wowflip.sync import save_vendor_prices
+
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                prices = {}
+                for item_id, (price, seen) in body["prices"].items():
+                    item_id, price, seen = int(item_id), int(price), int(seen)
+                    if item_id > 0 and price >= 0:
+                        prices[item_id] = (price, seen)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return self._json(400, {"error": 'expected {"prices": {"item id": [copper, seen_at]}}'})
+            self._json(200, {"changed": save_vendor_prices(cfg, prices)})
 
         def _import_history(self, replace_newer: bool):
             from wowflip.history import HistoryError, install_history, receive_upload

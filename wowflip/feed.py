@@ -47,10 +47,16 @@ def build_feed(result: ScanResult, cfg: Config) -> dict:
         row = vendor.setdefault(v.item_id, {
             "item_id": v.item_id, "name": v.name, "vendor_price": v.sell_price,
             "buy_max": v.sell_price - 1, "quantity": 0, "cost": 0, "profit": 0,
+            # False: the price is the item API's, which is wrong for some items.
+            # The addon reads the real one in game and redoes the row with it.
+            "confirmed": v.confirmed, "buys": [],
         })
         row["quantity"] += v.quantity
         row["cost"] += v.cost
         row["profit"] += v.profit
+        row["buys"] += [[p, q] for p, q in v.buys]
+    for row in vendor.values():
+        row["buys"].sort()
     vendor_rows = sorted(vendor.values(), key=lambda r: r["profit"], reverse=True)
 
     return {
@@ -70,7 +76,10 @@ def build_feed(result: ScanResult, cfg: Config) -> dict:
         "flips": flips,
         # Riskier flips judged from current listings only (items with no history yet).
         "snapshot": snapshot,
+        # Possible vendor flips. The addon redoes each one with the vendor price
+        # the game reports before showing it.
         "vendor": vendor_rows[:100],
+        "min_vendor_profit": int(cfg.market.min_vendor_profit),
         # item id -> [market value in copper, units sold per day]
         "prices": {str(i): [int(round(mv)), round(ds, 1)] for i, (mv, ds) in sorted(result.prices.items())},
     }

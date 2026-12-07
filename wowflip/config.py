@@ -147,6 +147,7 @@ class Config:
     report_dir: Path = Path("reports")
     item_override_csv: Path = Path("items_override.csv")
     max_new_item_lookups: int = 1000
+    item_refresh_days: float = 7  # re-fetch item details (incl. API vendor price) this often; 0 = never
     item_lookup_workers: int = 8
     scan_minute: int = 20
     market: Market = field(default_factory=Market)
@@ -236,6 +237,8 @@ def load_config(path: Path | str = "config.toml") -> Config:
         simple["item_override_csv"] = Path(items["override_csv"])
     if "max_new_lookups_per_run" in items:
         simple["max_new_item_lookups"] = int(items["max_new_lookups_per_run"])
+    if "refresh_days" in items:
+        simple["item_refresh_days"] = float(items["refresh_days"])
     if "minute" in schedule:
         simple["scan_minute"] = int(schedule["minute"])
     cfg = replace(cfg, **simple)

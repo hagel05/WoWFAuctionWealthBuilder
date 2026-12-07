@@ -109,8 +109,40 @@ WoWFlipDB.settings.tab = "snapshot"
 check(#ns.PanelList() == #ns.feed.snapshot, "snapshot tab lists snapshot flips")
 ns.RefreshPanel()
 check(WoWFlipPanel.status._text:find("snapshot"), "status names snapshot flips: " .. tostring(WoWFlipPanel.status._text))
+-- Vendor flips are shown only at the vendor price the game reports.
 WoWFlipDB.settings.tab = "vendor"
-check(#ns.PanelList() == #ns.feed.vendor, "vendor tab lists vendor flips")
+local vrow = ns.feed.vendor[1]
+check(vrow.confirmed == false and #vrow.buys == 2, "feed vendor row carries its listings")
+check(#ns.PanelList() == 0, "vendor rows wait for the game's price")
+ns.RefreshPanel()
+check(WoWFlipPanel.status._text:find("checking 1 vendor prices"), "says it is checking prices: " ..
+    tostring(WoWFlipPanel.status._text))
+check(#ns.TooltipLines(vrow.item_id) == 1, "no vendor tooltip line before the price is known")
+local gamePrices = { [2770] = 50 }
+GetItemInfo = function(id)
+    local p = gamePrices[id]
+    if p then return "Copper Ore", nil, 1, 1, 1, "", "", 20, "", 0, p end
+end
+onEvent(events, "GET_ITEM_INFO_RECEIVED", 2770)
+check(#ns.PanelList() == #ns.feed.vendor, "vendor tab lists vendor flips once the price matches")
+check(WoWFlipDB.vendorPrices[2770].price == 50 and WoWFlipDB.vendorPrices[2770].seen == NOW,
+    "saves the game's vendor price for the scanner")
+check(ns.TooltipLines(vrow.item_id)[1]:find("Vendor flip"), "vendor tooltip line at the game's price")
+-- The game pays less than the scanner thought: only listings under it, profit redone.
+local savedFloor = ns.feed.min_vendor_profit
+ns.feed.min_vendor_profit = 1
+gamePrices[2770] = 44
+local fixed = ns.PanelList()[1]
+check(fixed and fixed.quantity == 5 and fixed.cost == 200 and fixed.buy_max == 43 and fixed.profit == 20,
+    "redoes the row at the game's price")
+check(vrow.vendor_price == 50, "leaves the feed row alone")
+ns.feed.min_vendor_profit = savedFloor
+check(#ns.PanelList() == 0, "drops a row under the profit floor at the game's price")
+gamePrices[2770] = 40
+ns.feed.min_vendor_profit = 1
+check(#ns.PanelList() == 0 and #ns.TooltipLines(vrow.item_id) == 1, "drops a row the vendor doesn't pay more for")
+ns.feed.min_vendor_profit = savedFloor
+gamePrices[2770] = 50
 ns.RefreshPanel()
 check(WoWFlipPanel.vendorTab._text == "Vendor (" .. #ns.feed.vendor .. ")", "vendor tab shows its count: " ..
     tostring(WoWFlipPanel.vendorTab._text))
