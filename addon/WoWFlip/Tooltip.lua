@@ -22,6 +22,7 @@ function ns.TooltipLines(itemID)
             "; no sales history yet, so it may sell slowly|r"
     end
     local v = ns.vendorByItem[itemID]
+    v = v and ns.CheckedVendor(v) -- only at the game's own vendor price
     if v then
         lines[#lines + 1] = GREEN .. "Vendor flip:|r anything under " .. ns.Money(v.vendor_price) ..
             " (vendor pays that)"

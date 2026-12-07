@@ -425,6 +425,11 @@ class VendorFlip:
     sell_price: int
     cost: int
     listings: int = 1
+    # True when the vendor price was read in game (or set in items_override.csv).
+    # API-only prices are wrong for some WoW Forever items, so unconfirmed rows
+    # are only candidates: the addon checks them against the game before showing.
+    confirmed: bool = True
+    buys: list[tuple[int, int]] = field(default_factory=list)  # (unit price, quantity)
 
     @property
     def profit(self) -> int:
@@ -442,6 +447,7 @@ def vendor_flips(
     if info is None or not info.sell_price:
         return []
     qty = cost = count = top = 0
+    buys: dict[int, int] = {}
     for l in sorted(listings, key=lambda l: l.unit_price):
         if l.unit_price >= info.sell_price:
             break
@@ -451,7 +457,11 @@ def vendor_flips(
         cost += l.unit_price * l.quantity
         count += 1
         top = l.unit_price
+        buys[l.unit_price] = buys.get(l.unit_price, 0) + l.quantity
     if not qty:
         return []
-    flip = VendorFlip(info.item_id, info.name or f"item {info.item_id}", top, qty, info.sell_price, cost, count)
+    flip = VendorFlip(
+        info.item_id, info.name or f"item {info.item_id}", top, qty, info.sell_price, cost, count,
+        confirmed=info.price_confirmed, buys=sorted(buys.items()),
+    )
     return [flip] if flip.profit >= min_profit else []

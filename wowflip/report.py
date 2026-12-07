@@ -53,7 +53,7 @@ def write_reports(result: ScanResult, cfg: Config) -> Path:
                         round(f.target), round(f.net_profit), round(f.roi, 3),
                         _days(f, 2), round(f.score)])
         for v in result.vendor:
-            w.writerow(["vendor", v.item_id, v.name, f"{v.listings} listings up to {money(v.unit_price)}", v.quantity,
+            w.writerow(["vendor" if v.confirmed else "vendor_unconfirmed", v.item_id, v.name, f"{v.listings} listings up to {money(v.unit_price)}", v.quantity,
                         v.cost, v.sell_price, v.profit, round(v.profit / v.cost, 3) if v.cost else "", "", ""])
 
     # Running log of every flag, to tune the rules later.
@@ -68,6 +68,8 @@ def write_reports(result: ScanResult, cfg: Config) -> Path:
             w.writerow([stamp, _kind(f), f.item_id, f.name, f.quantity, f.max_price,
                         round(f.target), round(f.net_profit), result.profile])
         for v in result.vendor:
+            if not v.confirmed:
+                continue
             w.writerow([stamp, "vendor", v.item_id, v.name, v.quantity, v.unit_price,
                         v.sell_price, v.profit, result.profile])
 
@@ -129,16 +131,31 @@ def render_html(result: ScanResult, cfg: Config, stamp: str) -> str:
         if srows else "<p>None this hour.</p>"
     )
 
-    vrows = [
-        f"<tr><td>{e(v.name)}</td><td class=num>{v.quantity} ({v.listings} listings)</td><td class=num>{money(v.unit_price)}</td>"
-        f"<td class=num>{money(v.sell_price)}</td><td class=num>{money(v.profit)}</td></tr>"
-        for v in result.vendor[:50]
-    ]
+    def vrow(v) -> str:
+        return (
+            f"<tr><td>{e(v.name)}</td><td class=num>{v.quantity} ({v.listings} listings)</td>"
+            f"<td class=num>{money(v.unit_price)}</td><td class=num>{money(v.sell_price)}</td>"
+            f"<td class=num>{money(v.profit)}</td></tr>"
+        )
+
+    confirmed = [v for v in result.vendor if v.confirmed]
+    unchecked = [v for v in result.vendor if not v.confirmed]
+    vrows = [vrow(v) for v in confirmed[:50]]
     vendor_html = (
         "<div class=wrap><table><tr><th>Item</th><th class=num>Qty</th><th class=num>Pay up to (each)</th>"
         "<th class=num>Vendor pays</th><th class=num>Profit</th></tr>" + "".join(vrows) + "</table></div>"
         if vrows else "<p>None this hour.</p>"
     )
+    if unchecked:
+        vendor_html += (
+            f"<details><summary>{len(unchecked)} more only if the item API's vendor price is right "
+            "(not checked in game yet)</summary><p>The Battle.net item API gets the vendor price wrong for some "
+            "WoW Forever items, so these are not flips until the addon reads the real price in game. Open the "
+            "Auction House with the addon (or hover the item) and the next scan uses the real price.</p>"
+            "<div class=wrap><table><tr><th>Item</th><th class=num>Qty</th><th class=num>Pay up to (each)</th>"
+            "<th class=num>API says vendor pays</th><th class=num>Profit if right</th></tr>"
+            + "".join(vrow(v) for v in unchecked[:50]) + "</table></div></details>"
+        )
 
     mrows = [f"<tr><td>{e(n)}</td><td>{e(r)}</td></tr>" for n, r in result.near_misses]
     miss_html = (
@@ -169,7 +186,8 @@ def print_summary(result: ScanResult, report_path: Path) -> None:
     print(
         f"Scan done: {result.listings:,} listings, {len(result.flips)} market flips, "
         f"{len(result.snapshots)} snapshot flips, "
-        f"{len(result.vendor)} vendor flips, {result.history_days:.1f} days of history, "
+        f"{sum(v.confirmed for v in result.vendor)} vendor flips "
+        f"(+{sum(not v.confirmed for v in result.vendor)} to check in game), {result.history_days:.1f} days of history, "
         f"bankroll {money(result.bankroll)} ({result.profile})."
     )
     for f in result.flips[:10]:
@@ -177,6 +195,6 @@ def print_summary(result: ScanResult, report_path: Path) -> None:
     for f in result.snapshots[:5]:
         print(f"  [snapshot] {f.name}: buy {_buys_text(f)}, relist at {money(f.target)}, "
               f"profit {money(f.net_profit)} (riskier)")
-    for v in result.vendor[:5]:
+    for v in [v for v in result.vendor if v.confirmed][:5]:
         print(f"  [vendor] {v.name}: {v.quantity} up to {money(v.unit_price)} each, profit {money(v.profit)}")
     print(f"Report: {report_path.resolve()}")

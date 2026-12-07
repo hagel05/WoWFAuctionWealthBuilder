@@ -138,6 +138,10 @@ check(#ns.feed.snapshot == 0, "sold-out flip dropped")
 local v = ns.feed.vendor[1]
 check(v and v.item_id == 2770 and v.quantity == 7500 and v.cost == 300000 and v.profit == 75000,
     "vendor flips rebuilt within bankroll: " .. tostring(v and v.quantity))
+check(v.buys and v.buys[1][1] == 40 and v.buys[1][2] == 7500, "vendor row lists what to buy")
+local shown = ns.VendorList()
+check(#shown == 1 and shown[1].vendor_price == 50, "vendor row passes the in-game vendor price check")
+check(WoWFlipDB.vendorPrices[2770] and WoWFlipDB.vendorPrices[2770].price == 50, "game vendor price saved for the sync")
 check(ns.flipsByItem[2447] == ns.feed.flips[1] and ns.snapshotByItem[2589] == nil, "lookups re-indexed")
 check(lastChat():find("Scanned 2485 listings") and lastChat():find("%d sold out"), "chat summary: " .. lastChat())
 check(WoWFlipPanel.status._text:find("live just now"), "panel says it is live: " .. tostring(WoWFlipPanel.status._text))

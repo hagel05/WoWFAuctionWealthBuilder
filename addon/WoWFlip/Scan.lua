@@ -79,7 +79,13 @@ end
 ---------------------------------------------------------------------------
 -- Refresh the loaded flips from live listings.
 ---------------------------------------------------------------------------
+-- Vendor price for the full-scan vendor list: the price the game reported
+-- before (WoWFlipDB.vendorPrices), else the feed's, else the client's item
+-- cache. Rows built here then go through ns.CheckedVendor like the scanner's,
+-- so only the game's own vendor price is ever shown or bought against.
 local function SellPrice(itemID, known)
+    local saved = WoWFlipDB.vendorPrices and WoWFlipDB.vendorPrices[itemID]
+    if saved and type(saved.price) == "number" then return saved.price end
     if known[itemID] then return known[itemID] end
     if C_Item and C_Item.GetItemInfo then
         local ok, price = pcall(function() return select(11, C_Item.GetItemInfo(itemID)) end)
@@ -132,20 +138,22 @@ local function VendorRows(byItem, feed)
     for itemID, rows in pairs(byItem) do
         local sell = SellPrice(itemID, known)
         if sell and rows[1][1] < sell then
-            local qty, cost = 0, 0
+            local qty, cost, buys = 0, 0, {}
             for _, r in ipairs(rows) do
                 local unit = r[1]
                 if unit >= sell then break end
+                local took = 0
                 for _ = 1, r[3] do
                     if budget and cost + unit * r[2] > budget then break end
-                    qty, cost = qty + r[2], cost + unit * r[2]
+                    qty, cost, took = qty + r[2], cost + unit * r[2], took + r[2]
                 end
+                if took > 0 then buys[#buys + 1] = { unit, took } end
             end
             local profit = sell * qty - cost
             if qty > 0 and profit >= minProfit then
                 out[#out + 1] = {
                     item_id = itemID, name = ItemName(itemID, names[itemID]), vendor_price = sell,
-                    buy_max = sell - 1, quantity = qty, cost = cost, profit = profit, live = true,
+                    buy_max = sell - 1, quantity = qty, cost = cost, profit = profit, buys = buys, live = true,
                 }
             end
         end
@@ -174,7 +182,8 @@ function ns.ApplyScan(byItem, takenAt)
     feed.live_at = takenAt
     ns.liveAt = takenAt
     ns.LoadFeed() -- re-index (feed is the same table as WoWFlipData_Feed)
-    return { gone = gone, flips = #feed.flips, snapshot = #(feed.snapshot or {}), vendor = #feed.vendor }
+    local vendor = ns.VendorList and #ns.VendorList() or #feed.vendor -- at the game's prices
+    return { gone = gone, flips = #feed.flips, snapshot = #(feed.snapshot or {}), vendor = vendor }
 end
 
 ---------------------------------------------------------------------------
