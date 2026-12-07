@@ -14,3 +14,4 @@ Dialog.lua
 Trade.lua
 Mail.lua
 Panel.lua
+Scan.lua

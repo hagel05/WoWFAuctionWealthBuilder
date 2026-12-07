@@ -128,6 +128,9 @@ class Addon:
     sync_minutes: float = 5  # how often `wowflip sync --loop` checks for new data
     bankroll_from_game: bool = True  # use the gold the addon saw as the bankroll
     bankroll_characters: tuple[str, ...] = ()  # "Name - Realm"; empty = last character at the AH
+    # In-game scans (Scan button) are added to the price history only from this
+    # faction's AH, the one house_id points at; empty accepts any faction.
+    scan_faction: str = "Alliance"
 
 
 @dataclass(frozen=True)

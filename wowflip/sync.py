@@ -27,7 +27,7 @@ class SyncError(RuntimeError):
     pass
 
 
-def _request(cfg: Config, path: str, body: dict | None = None):
+def _request(cfg: Config, path: str, body: dict | None = None, timeout: float = 30):
     url = cfg.addon.sync_url.rstrip("/") + path
     headers = {"Accept": "application/json", "User-Agent": "wowflip-sync"}
     data = None
@@ -38,7 +38,7 @@ def _request(cfg: Config, path: str, body: dict | None = None):
         headers["Authorization"] = f"Bearer {cfg.api_token}"
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise SyncError(f"{url} answered {exc.code} {exc.reason}") from exc
@@ -68,6 +68,33 @@ def push_bankroll(cfg: Config, chars: dict) -> None:
             log.info("Sent bankroll %sg to the server.", reply.get("bankroll_gold"))
     else:
         apply_game_bankroll(cfg, chars)
+
+
+def push_scans(cfg: Config, wow: WowInstall) -> bool:
+    """Send Auction House scans made in game (Scan button) to the scanner's history.
+
+    Returns True when the scanner rescored from one, so a new feed is waiting.
+    """
+    from wowflip.addon_scan import import_scans, load_sent, save_sent, saved_scans, scan_key
+
+    sent = load_sent(cfg)
+    todo = [s for s in saved_scans(wow) if scan_key(s) not in sent]
+    if not todo:
+        return False
+    if cfg.addon.sync_url:
+        reply = _request(cfg, "/api/v1/addon-scan", {"scans": todo}, timeout=300)
+    elif cfg.db_path.is_file():
+        reply = import_scans(cfg, todo)
+    else:
+        log.info("In-game scans found, but no scanner history here (%s) to add them to.", cfg.db_path)
+        return False
+    for why in reply.get("rejected") or []:
+        log.warning("In-game scan not used: %s", why)
+    if reply.get("imported"):
+        log.info("Sent %d in-game scan(s) to the scanner%s.", reply["imported"],
+                 "; flips rescored" if reply.get("rescored") else "")
+    save_sent(cfg, sent | {scan_key(s) for s in todo})
+    return bool(reply.get("rescored"))
 
 
 MAX_PRICES_PER_PUSH = 5000
@@ -138,6 +165,11 @@ def sync_once(cfg: Config, force: bool = False) -> bool:
         push_vendor_prices(cfg, wow.read_vendor_prices())
     except SyncError as exc:
         log.warning("Vendor prices not sent: %s", exc)
+    try:
+        if push_scans(cfg, wow):
+            force = True
+    except SyncError as exc:
+        log.warning("In-game scans not sent (will retry): %s", exc)
     feed = fetch_feed(cfg)
     if not force and wow.written_generated_at() == int(feed.get("generated_at", 0)):
         return False
@@ -151,6 +183,27 @@ def sync_once(cfg: Config, force: bool = False) -> bool:
     return True
 
 
+def _saved_vars_stamp(cfg: Config):
+    """When the game last wrote the addon's SavedVariables (on /reload or logout)."""
+    try:
+        files = wow_install(cfg).saved_variable_files()
+        return max((p.stat().st_mtime for p in files), default=None)
+    except (SyncError, FileNotFoundError, OSError):
+        return None
+
+
+def _wait(cfg: Config, seconds: float, poll: float = 10) -> None:
+    """Sleep until the next pass, waking early when the game saves (e.g. a /reload
+    after an in-game scan), so the scan reaches the scanner within seconds."""
+    start = _saved_vars_stamp(cfg)
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
+        stamp = _saved_vars_stamp(cfg)
+        if stamp is not None and stamp != start:
+            return
+
+
 def sync_loop(cfg: Config) -> None:
     minutes = max(1.0, float(cfg.addon.sync_minutes))
     log.info("Sync helper running: checking every %g minutes. Ctrl+C to stop.", minutes)
@@ -161,4 +214,4 @@ def sync_loop(cfg: Config) -> None:
             log.error("Sync failed: %s", exc)
         except Exception:  # keep the helper alive through one bad pass
             log.exception("Sync failed")
-        time.sleep(minutes * 60)
+        _wait(cfg, minutes * 60)

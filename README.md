@@ -110,7 +110,25 @@ Blizzard only allows a purchase or a posting from your own click, so each one is
    Which length: the deposit is the same per hour (2.5% of the vendor price) and comes back when the item sells, and at the same price the newest listing sells first. So while you are playing, **2h** listings relisted as they expire keep you at the front of the queue for little risk. Before logging off, switch to **8h or 24h** so you stay listed while away.
 - **Item tooltips** everywhere get a line such as "Flip: buy up to 12s each (8), relist at 18s", plus the item's market value and daily sales.
 
-Commands: `/flip` shows or hides the panel, `/flip left` or `/flip right` docks it on that side, `/flip auto` turns opening with the AH on or off, `/flip tooltip` turns the tooltip lines on or off, `/flip length 2|8|24` sets the default auction length for List, and `/flip status` says when the data was scanned.
+Commands: `/flip` shows or hides the panel, `/flip left` or `/flip right` docks it on that side, `/flip auto` turns opening with the AH on or off, `/flip tooltip` turns the tooltip lines on or off, `/flip length 2|8|24` sets the default auction length for List, `/flip status` says when the data was scanned, and `/flip scan` scans the whole Auction House (see below).
+
+### Scan the Auction House from the game
+
+The panel's **Scan** button (or `/flip scan`) reads every listing on the Auction House right now, the way Auctioneer and TradeSkillMaster do their full scan: one request (`C_AuctionHouse.ReplicateItems`) returns the whole house, and the addon reads it a thousand listings per frame so the game doesn't freeze. Blizzard allows **one full scan every 15 minutes** (shared with any other addon that does one), so the button counts down until the next one. Keep the AH window open while it reads; closing it stops the scan and nothing is saved.
+
+When it finishes, right away in game:
+
+- The market, snapshot and hold flips you already have are re-checked against live prices. Ones that sold out disappear; the rest show how many are still there at or under the flip's max price, and the cost and profit at those prices.
+- The **Vendor** tab is rebuilt from the live listings.
+- The status line says "live just now".
+
+New market and snapshot flips need the scanner's full rules and price history, so they come one step later:
+
+1. Type `/reload`. The game saves the scan (the last four are kept) in the addon's saved variables.
+2. Within a few seconds the sync helper notices, sends the scan to the scanner (or, on the scanner PC, adds it directly), and the scanner stores it as a price snapshot tagged `addon` next to the hourly ones and rescores the flips from it.
+3. `/reload` once more for the fresh list.
+
+In-game scans only count from the Alliance Auction House (the one the scanner tracks); a scan from a Horde character is ignored. They add price points but never sales: the game doesn't give auction ids, so sales are still worked out between hourly scans only.
 
 ### How the data gets into the game
 
