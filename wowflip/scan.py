@@ -89,7 +89,16 @@ def load_overrides(cfg: Config) -> dict[int, ItemInfo]:
 
 
 def merged_items(store: Store, cfg: Config) -> dict[int, ItemInfo]:
+    """Item details, with the most trustworthy vendor price for each item.
+
+    Vendor price order: items_override.csv, then the price the addon read in
+    game, then the Battle.net item API (wrong for some WoW Forever items).
+    """
     items = store.items()
+    for item_id, price in store.game_prices().items():
+        base = items.get(item_id) or ItemInfo(item_id=item_id)
+        base.sell_price, base.price_source = price, "game"
+        items[item_id] = base
     for item_id, over in load_overrides(cfg).items():
         base = items.get(item_id) or ItemInfo(item_id=item_id)
         items[item_id] = ItemInfo(
@@ -101,12 +110,18 @@ def merged_items(store: Store, cfg: Config) -> dict[int, ItemInfo]:
             sell_price=over.sell_price if over.sell_price is not None else base.sell_price,
             binding=over.binding or base.binding,
             status="ok",
+            price_source="override" if over.sell_price is not None else base.price_source,
         )
     return items
 
 
 def lookup_new_items(client, store: Store, item_ids: set[int], cfg: Config, now: int) -> int:
+    """Fetch details for items never seen before, then re-fetch ones older than
+    item_refresh_days (oldest first) with whatever lookups are left this run."""
     todo = sorted(item_ids - store.known_item_ids())[: cfg.max_new_item_lookups]
+    if cfg.item_refresh_days > 0 and len(todo) < cfg.max_new_item_lookups:
+        stale = store.stale_item_ids(now - int(cfg.item_refresh_days * DAY))
+        todo += stale[: cfg.max_new_item_lookups - len(todo)]
     if not todo:
         return 0
     with ThreadPoolExecutor(max_workers=cfg.item_lookup_workers) as pool:
@@ -227,7 +242,7 @@ def run_scan(client, store: Store, cfg: Config, now: int | None = None) -> ScanR
     looked_up = lookup_new_items(client, store, {l.item_id for l in listings}, cfg, now)
     store.commit()
     if looked_up:
-        log.info("Looked up %d new items.", looked_up)
+        log.info("Looked up %d items (new, or due a refresh).", looked_up)
 
     result = score(store, cfg, now, listings)
     result.changed = changed

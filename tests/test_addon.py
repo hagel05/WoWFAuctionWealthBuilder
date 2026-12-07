@@ -17,6 +17,7 @@ from wowflip.feed import build_feed, feed_path, write_json_atomic
 from wowflip.lua import as_list, parse_saved_variables, to_lua
 from wowflip.scan import ScanResult
 from wowflip.scoring import Buy, Flip, VendorFlip
+from wowflip.store import Store
 from wowflip.sync import sync_once
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,7 +32,8 @@ def sample_result(taken_at=1_800_000_000):
     return ScanResult(
         taken_at=taken_at, changed=True, listings=100, sales_found=3, history_days=8.2,
         bankroll=30 * GOLD, profile="careful", flips=[flip],
-        vendor=[VendorFlip(2770, "Copper Ore", 40, 5, 50, cost=200), VendorFlip(2770, "Copper Ore", 45, 2, 50, cost=90)],
+        vendor=[VendorFlip(2770, "Copper Ore", 40, 5, 50, cost=200, confirmed=False, buys=[(40, 5)]),
+                VendorFlip(2770, "Copper Ore", 45, 2, 50, cost=90, confirmed=False, buys=[(45, 2)])],
         snapshots=[snap],
         prices={2447: (2000.4, 12.34), 2770: (60.0, 40.0)},
     )
@@ -44,11 +46,18 @@ def make_cfg(tmp_path, **addon):
                   addon=Addon(wow_dir=wow, **addon))
 
 
-def write_saved_vars(cfg, chars_lua):
+VENDOR_PRICES_LUA = (
+    '["vendorPrices"] = {\n[2770] = {\n["price"] = 44,\n["seen"] = 1800000400,\n},\n'
+    '[12808] = {\n["price"] = 7500,\n["seen"] = 1800000300,\n},\n["bad"] = 3,\n},\n'
+)
+
+
+def write_saved_vars(cfg, chars_lua, extra_lua=""):
     sv = cfg.addon.wow_dir / "_forever_" / "WTF" / "Account" / "ACCT1" / "SavedVariables"
     sv.mkdir(parents=True)
     (sv / "WoWFlip.lua").write_text(
-        "\nWoWFlipDB = {\n[\"chars\"] = {\n" + chars_lua + "},\n[\"settings\"] = {\n[\"panel\"] = true,\n},\n}\n",
+        "\nWoWFlipDB = {\n[\"chars\"] = {\n" + chars_lua + "},\n[\"settings\"] = {\n[\"panel\"] = true,\n},\n"
+        + extra_lua + "}\n",
         encoding="utf-8",
     )
 
@@ -66,6 +75,8 @@ def test_feed_shape():
     json.dumps(feed, allow_nan=False)  # NaN must never reach the feed
     v = feed["vendor"][0]
     assert (v["quantity"], v["buy_max"], v["profit"]) == (7, 49, 60)
+    assert v["confirmed"] is False and v["buys"] == [[40, 5], [45, 2]]
+    assert feed["min_vendor_profit"] == 1000
     assert feed["prices"]["2447"] == [2000, 12.3]
 
 
@@ -124,9 +135,13 @@ def test_game_bankroll_respects_newer_manual_value(tmp_path):
 def test_local_sync_writes_data_addon_and_bankroll(tmp_path):
     cfg = make_cfg(tmp_path)
     write_json_atomic(feed_path(cfg), build_feed(sample_result(), cfg))
-    write_saved_vars(cfg, '["Matt - Dreamscythe"] = {\n["gold"] = 420000,\n["seen"] = 1800000500,\n},\n')
+    write_saved_vars(cfg, '["Matt - Dreamscythe"] = {\n["gold"] = 420000,\n["seen"] = 1800000500,\n},\n',
+                     VENDOR_PRICES_LUA)
 
     assert sync_once(cfg) is True
+    store = Store(cfg.db_path)
+    assert store.game_prices() == {2770: 44, 12808: 7500}  # the scanner's next run uses these
+    store.close()
     data_dir = cfg.addon.wow_dir / "_forever_" / "Interface" / "AddOns" / "WoWFlipData"
     assert (data_dir / "WoWFlipData.toc").read_text().startswith("## Interface: 16001")
     lua = (data_dir / "Data.lua").read_text(encoding="utf-8")
@@ -157,9 +172,13 @@ def test_api_serves_feed_and_takes_bankroll(tmp_path):
         # A sync helper on another PC: fetches over HTTP, posts its gold back.
         other = make_cfg(tmp_path / "pc2", sync_url=url)
         other = replace(other, api_token="s3cret")
-        write_saved_vars(other, '["Alt - R"] = {\n["gold"] = 990000,\n["seen"] = 1800000900,\n},\n')
+        write_saved_vars(other, '["Alt - R"] = {\n["gold"] = 990000,\n["seen"] = 1800000900,\n},\n',
+                         VENDOR_PRICES_LUA)
         assert sync_once(other) is True
         assert cfg.bankroll_copper() == 990000  # stored on the server side
+        store = Store(cfg.db_path)
+        assert store.game_prices() == {2770: 44, 12808: 7500}  # vendor prices too
+        store.close()
         lua = (other.addon.wow_dir / "_forever_" / "Interface" / "AddOns" / "WoWFlipData" / "Data.lua").read_text()
         assert "Peacebloom" in lua
     finally:

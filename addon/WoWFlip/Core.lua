@@ -29,6 +29,79 @@ function ns.LoadFeed()
     for _, f in ipairs(feed.snapshot) do ns.snapshotByItem[f.item_id] = f end
 end
 
+-- Vendor prices come from the game itself. The scanner's price comes from the
+-- Battle.net item API, which is wrong for some WoW Forever items, so every
+-- vendor flip is re-checked here before it is shown or bought.
+local function ItemInfo(itemID)
+    local fn = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not fn then return nil end
+    local ok, name, _, _, _, _, _, _, _, _, _, sell = pcall(fn, itemID)
+    if ok and name and type(sell) == "number" then return sell end
+    return nil
+end
+
+-- The vendor sell price (copper) the game reports, or nil while the client
+-- hasn't loaded the item yet (GET_ITEM_INFO_RECEIVED follows). Prices are
+-- saved so the sync helper can send them to the scanner.
+function ns.GameSellPrice(itemID)
+    if not itemID then return nil end
+    local prices = WoWFlipDB and WoWFlipDB.vendorPrices
+    local sell = ItemInfo(itemID)
+    if sell then
+        local rec = prices and prices[itemID]
+        if prices and (not rec or rec.price ~= sell) then
+            prices[itemID] = { price = sell, seen = Now() }
+        end
+        return sell
+    end
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, itemID) end
+    local rec = prices and prices[itemID]
+    return rec and rec.price or nil
+end
+
+-- A feed vendor row redone with the game's vendor price, or nil if it is not
+-- a flip at that price. Second result: true when the price isn't known yet.
+function ns.CheckedVendor(v)
+    local price = ns.GameSellPrice(v.item_id)
+    if not price then return nil, true end
+    if price == v.vendor_price then return v end
+    local e = {}
+    for k, val in pairs(v) do e[k] = val end
+    e.vendor_price, e.buy_max, e.confirmed = price, price - 1, true
+    if v.buys and #v.buys > 0 then
+        local qty, cost, buys = 0, 0, {}
+        for _, b in ipairs(v.buys) do
+            if b[1] < price then
+                qty, cost = qty + b[2], cost + b[1] * b[2]
+                buys[#buys + 1] = b
+            end
+        end
+        e.quantity, e.cost, e.buys = qty, cost, buys
+    elseif (v.buy_max or 0) >= price then
+        return nil -- an older feed without listings: can't tell which are still under
+    end
+    e.profit = price * e.quantity - e.cost
+    local floor = (ns.feed and ns.feed.min_vendor_profit) or 1
+    if e.quantity <= 0 or e.profit < floor then return nil end
+    return e
+end
+
+-- Vendor flips at the game's prices, best first, and how many are still
+-- waiting for the client to load the item.
+function ns.VendorList()
+    local out, waiting = {}, 0
+    for _, v in ipairs(ns.feed and ns.feed.vendor or {}) do
+        local e, unknown = ns.CheckedVendor(v)
+        if e then
+            out[#out + 1] = e
+        elseif unknown then
+            waiting = waiting + 1
+        end
+    end
+    table.sort(out, function(a, b) return a.profit > b.profit end)
+    return out, waiting
+end
+
 -- The data addon is load-on-demand, so WoWFlip loads it itself and can say
 -- exactly why when that fails (turned off, folder not seen, out of date).
 local DATA = "WoWFlipData"
@@ -126,6 +199,8 @@ local function InitDB()
     -- Flip items bought through the panel, so the Sell tab knows what to list
     -- and what they cost: [itemID] = { qty, cost, relist, name, at }
     db.bought = type(db.bought) == "table" and db.bought or {}
+    -- Vendor sell prices read in game: [itemID] = { price, seen }
+    db.vendorPrices = type(db.vendorPrices) == "table" and db.vendorPrices or {}
     local s = db.settings
     if s.panel == nil then s.panel = true end -- show the panel with the AH
     if s.tooltip == nil then s.tooltip = true end
@@ -140,6 +215,7 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")
 events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 events:RegisterEvent("PLAYER_MONEY")
+events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 events:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON then
         InitDB()
@@ -147,9 +223,10 @@ events:SetScript("OnEvent", function(_, event, arg1)
         ns.LoadFeed()
     elseif event == "PLAYER_LOGIN" then
         ns.RecordGold()
+        ns.VendorList() -- asks the client for the vendor flip items' real prices
         if ns.feed then
             local msg = #ns.feed.flips .. " market flips, " .. #ns.feed.snapshot .. " snapshot flips (riskier) and " ..
-                #ns.feed.vendor .. " vendor flips from a scan " .. ns.Ago(ns.FeedAge()) .. "."
+                #ns.feed.vendor .. " possible vendor flips from a scan " .. ns.Ago(ns.FeedAge()) .. "."
             if ns.FeedIsOld() then msg = msg .. " That's old: is the sync helper running?" end
             ns.Print(msg)
         else
@@ -163,6 +240,11 @@ events:SetScript("OnEvent", function(_, event, arg1)
         ns.ahOpen = false
         ns.RecordGold()
         if ns.HidePanel then ns.HidePanel() end
+    elseif event == "GET_ITEM_INFO_RECEIVED" then
+        if arg1 and ns.vendorByItem[arg1] then
+            ns.GameSellPrice(arg1)
+            if ns.RefreshPanel then ns.RefreshPanel() end
+        end
     elseif event == "PLAYER_MONEY" then
         if ns.ahOpen then
             ns.RecordGold()
@@ -200,7 +282,7 @@ SlashCmdList["WOWFLIP"] = function(msg)
         if ns.feed then
             ns.Print("Scan " .. ns.Ago(ns.FeedAge()) .. ", house " .. tostring(ns.feed.house_id) ..
                 ", " .. #ns.feed.flips .. " market flips, " .. #ns.feed.snapshot .. " snapshot flips, " ..
-                #ns.feed.vendor .. " vendor flips, bankroll " ..
+                #ns.VendorList() .. " vendor flips (of " .. #ns.feed.vendor .. " checked against game prices), bankroll " ..
                 ns.Money(ns.feed.bankroll) .. " (" .. tostring(ns.feed.profile) .. ").")
         else
             ns.Print("No flip data loaded. " .. (ns.dataProblem or ""))

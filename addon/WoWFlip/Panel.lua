@@ -13,7 +13,8 @@ local function List()
     if not ns.feed then return {} end
     local tab = WoWFlipDB.settings.tab
     if tab == "sell" then return ns.SellList and ns.SellList() or {} end
-    local src = (tab == "vendor" and ns.feed.vendor) or (tab == "snapshot" and ns.feed.snapshot) or ns.feed.flips
+    -- Vendor rows are redone with the game's own vendor prices.
+    local src = (tab == "vendor" and ns.VendorList()) or (tab == "snapshot" and ns.feed.snapshot) or ns.feed.flips
     local out = {}
     for _, entry in ipairs(src) do
         if not ns.IsDone(entry.item_id) then out[#out + 1] = entry end
@@ -85,7 +86,8 @@ function ns.RefreshPanel()
     local feed = ns.feed or {}
     panel.marketTab:SetText("Market (" .. Count(feed.flips) .. ")")
     panel.snapshotTab:SetText("Snapshot (" .. Count(feed.snapshot) .. ")")
-    panel.vendorTab:SetText("Vendor (" .. Count(feed.vendor) .. ")")
+    local vendorList, vendorWaiting = ns.VendorList()
+    panel.vendorTab:SetText("Vendor (" .. Count(vendorList) .. ")")
     local sellCount = ns.SellList and #ns.SellList() or 0
     panel.sellTab:SetText(sellCount > 0 and ("Sell (" .. sellCount .. ")") or "Sell")
     panel.marketTab:SetEnabled(tab ~= "market")
@@ -100,6 +102,9 @@ function ns.RefreshPanel()
     else
         local age = ns.Ago(ns.FeedAge())
         local text = "Scanned " .. age .. "  ·  " .. #list .. noun
+        if tab == "vendor" and vendorWaiting > 0 then
+            text = text .. "  ·  checking " .. vendorWaiting .. " vendor prices"
+        end
         if ns.FeedIsOld() then
             text = "|cffff6060Scanned " .. age .. ". /reload after the next sync.|r"
         end
@@ -170,7 +175,7 @@ local function OnRowEnter(row)
     elseif row.entry.kind == "early" then
         GameTooltip:AddLine("Early: under a week of price history, so stricter rules applied.", 1, 0.82, 0.25, true)
     end
-    if WoWFlipDB.settings.tab ~= "vendor" and row.entry.buys then
+    if row.entry.buys and #row.entry.buys > 0 then
         GameTooltip:AddLine("Listings to buy:", 1, 0.82, 0)
         for _, b in ipairs(row.entry.buys) do
             GameTooltip:AddLine(b[2] .. " @ " .. ns.Money(b[1]), 1, 1, 1)

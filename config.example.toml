@@ -19,6 +19,9 @@ report_dir = "reports"   # latest.html, latest.csv, flag_log.csv
 [items]
 override_csv = "items_override.csv"
 max_new_lookups_per_run = 1000
+# Re-fetch item details (name, type, API vendor price) after this many days; 0 = never.
+# Vendor prices the addon reads in game always win over the API's.
+refresh_days = 7
 
 # In-game addon. On the PC where you play, point wow_dir at your WoW folder
 # (the one that contains _forever_). Then every scan also updates the addon,

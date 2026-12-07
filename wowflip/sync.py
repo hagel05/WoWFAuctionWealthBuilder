@@ -70,6 +70,38 @@ def push_bankroll(cfg: Config, chars: dict) -> None:
         apply_game_bankroll(cfg, chars)
 
 
+MAX_PRICES_PER_PUSH = 5000
+
+
+def save_vendor_prices(cfg: Config, prices: dict) -> int:
+    """Store in-game vendor prices in this machine's scan history. Returns rows changed."""
+    from wowflip.store import DB_LOCK, Store
+
+    with DB_LOCK:
+        store = Store(cfg.db_path)
+        try:
+            changed = store.save_game_prices(prices)
+            store.commit()
+        finally:
+            store.close()
+    return changed
+
+
+def push_vendor_prices(cfg: Config, prices: dict) -> None:
+    """Send the vendor prices the addon read in game to wherever the scanner runs."""
+    if not prices:
+        return
+    newest = sorted(prices.items(), key=lambda kv: kv[1][1], reverse=True)[:MAX_PRICES_PER_PUSH]
+    if cfg.addon.sync_url:
+        body = {"prices": {str(i): [p, seen] for i, (p, seen) in newest}}
+        reply = _request(cfg, "/api/v1/vendor-prices", body)
+        changed = reply.get("changed", 0)
+    else:
+        changed = save_vendor_prices(cfg, dict(newest))
+    if changed:
+        log.info("Saved %d vendor prices read in game; the next scan uses them.", changed)
+
+
 # Where Battle.net installs WoW by default; used when [addon] wow_dir isn't set.
 DEFAULT_WOW_DIRS = (
     r"C:\Program Files (x86)\World of Warcraft",
@@ -102,6 +134,10 @@ def sync_once(cfg: Config, force: bool = False) -> bool:
         push_bankroll(cfg, wow.read_characters())
     except SyncError as exc:
         log.warning("Bankroll not sent: %s", exc)
+    try:
+        push_vendor_prices(cfg, wow.read_vendor_prices())
+    except SyncError as exc:
+        log.warning("Vendor prices not sent: %s", exc)
     feed = fetch_feed(cfg)
     if not force and wow.written_generated_at() == int(feed.get("generated_at", 0)):
         return False

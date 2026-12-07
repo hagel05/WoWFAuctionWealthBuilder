@@ -116,6 +116,31 @@ class WowInstall:
         return chars
 
 
+    def read_vendor_prices(self) -> dict[int, tuple[int, int]]:
+        """Vendor sell prices the addon read in game: {item_id: (copper, seen_at)}."""
+        out: dict[int, tuple[int, int]] = {}
+        for path in self.saved_variable_files():
+            try:
+                data = parse_saved_variables(path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, LuaParseError) as exc:
+                log.warning("Could not read %s: %s", path, exc)
+                continue
+            db = data.get("WoWFlipDB")
+            prices = db.get("vendorPrices") if isinstance(db, dict) else None
+            if not isinstance(prices, dict):
+                continue
+            for item_id, rec in prices.items():
+                try:
+                    item_id, price, seen = int(item_id), int(rec["price"]), int(rec.get("seen", 0))
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    continue
+                if item_id <= 0 or price < 0:
+                    continue
+                if item_id not in out or seen > out[item_id][1]:
+                    out[item_id] = (price, seen)
+        return out
+
+
 def render_data_lua(feed: dict) -> str:
     data = dict(feed)
     # Lua tables keyed by item id (numbers) so the addon can look items up directly.

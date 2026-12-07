@@ -3,7 +3,7 @@
 import random
 
 from wowflip.config import Config, GOLD
-from wowflip.scan import normalize, run_scan
+from wowflip.scan import normalize, run_scan, score
 from wowflip.stats import infer_sales
 from wowflip.store import Listing, Store
 
@@ -109,11 +109,46 @@ def test_end_to_end(tmp_path):
     assert flip.quantity == 2 and flip.max_price == 12_000
     assert flip.cost <= 0.15 * 30 * GOLD
     assert [v.name for v in result.vendor] == ["Junk"]
+    junk = result.vendor[0]
+    assert junk.confirmed is False  # only the item API's price so far
+    assert junk.buys == [(5, 20), (99, 1)]
 
     from wowflip.report import write_reports
     path = write_reports(result, cfg)
     text = path.read_text()
     assert "Peacebloom" in text and "Junk" in text
+    assert "not checked in game yet" in text
+
+    # The addon read the real price in game: it wins over the API's.
+    now = t0 + (hours + 1) * HOUR
+    store.save_game_prices({JUNK: (100, now)})
+    rescored = score(store, cfg, now)
+    assert [(v.name, v.confirmed) for v in rescored.vendor] == [("Junk", True)]
+    store.save_game_prices({JUNK: (4, now + 1)})  # vendor really pays 4c: no flip
+    assert score(store, cfg, now).vendor == []
+    store.close()
+
+
+def test_item_details_are_refreshed_weekly(tmp_path):
+    cfg = Config(data_dir=tmp_path / "data", report_dir=tmp_path / "reports",
+                 item_override_csv=tmp_path / "none.csv", item_refresh_days=7)
+    store = Store(cfg.db_path)
+    client = FakeClient()
+    asked = []
+    real_item = client.item
+    client.item = lambda i: asked.append(i) or real_item(i)
+    t0 = 1_800_000_000
+    run_scan(client, store, cfg, now=t0)
+    assert sorted(asked) == [HERB, ORE]
+    asked.clear()
+    client.tick()
+    run_scan(client, store, cfg, now=t0 + 6 * 24 * HOUR)
+    assert asked == []  # still fresh
+    client.items[ORE]["sell_price"] = 40
+    client.tick()
+    run_scan(client, store, cfg, now=t0 + 7 * 24 * HOUR + 1)
+    assert sorted(asked) == [HERB, ORE]
+    assert store.items()[ORE].sell_price == 40
     store.close()
 
 

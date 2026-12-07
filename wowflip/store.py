@@ -61,6 +61,14 @@ CREATE TABLE IF NOT EXISTS items (
     status TEXT NOT NULL,   -- ok | missing (API 404)
     fetched_at INTEGER NOT NULL
 );
+
+-- Vendor sell prices read in game by the addon (GetItemInfo). The item API's
+-- sell_price is wrong for some WoW Forever items, so these win over it.
+CREATE TABLE IF NOT EXISTS game_prices (
+    item_id INTEGER PRIMARY KEY,
+    sell_price INTEGER NOT NULL,
+    seen_at INTEGER NOT NULL
+);
 """
 
 
@@ -83,6 +91,14 @@ class ItemInfo:
     sell_price: int | None = None
     binding: str | None = None
     status: str = "ok"
+    # Where sell_price came from: "game" (read in game by the addon),
+    # "override" (items_override.csv) or "api" (Battle.net item endpoint, which
+    # is wrong for some items). None when there is no price.
+    price_source: str | None = None
+
+    @property
+    def price_confirmed(self) -> bool:
+        return self.sell_price is not None and self.price_source in ("game", "override")
 
 
 class Store:
@@ -176,6 +192,28 @@ class Store:
     def known_item_ids(self) -> set[int]:
         return {r[0] for r in self.db.execute("SELECT item_id FROM items")}
 
+    def stale_item_ids(self, fetched_before: int) -> list[int]:
+        """Items whose details were fetched before this time, oldest first."""
+        return [r[0] for r in self.db.execute(
+            "SELECT item_id FROM items WHERE fetched_at < ? ORDER BY fetched_at", (fetched_before,)
+        )]
+
+    def save_game_prices(self, prices: dict[int, tuple[int, int]]) -> int:
+        """Save {item_id: (sell_price, seen_at)}, keeping the newest. Returns rows changed."""
+        changed = 0
+        for item_id, (price, seen) in prices.items():
+            cur = self.db.execute(
+                "INSERT INTO game_prices VALUES (?,?,?) ON CONFLICT(item_id) DO UPDATE SET "
+                "sell_price=excluded.sell_price, seen_at=excluded.seen_at "
+                "WHERE excluded.seen_at >= game_prices.seen_at AND excluded.sell_price != game_prices.sell_price",
+                (int(item_id), int(price), int(seen)),
+            )
+            changed += cur.rowcount
+        return changed
+
+    def game_prices(self) -> dict[int, int]:
+        return {r[0]: r[1] for r in self.db.execute("SELECT item_id, sell_price FROM game_prices")}
+
     def save_item(self, info: ItemInfo, fetched_at: int) -> None:
         self.db.execute(
             "INSERT OR REPLACE INTO items VALUES (?,?,?,?,?,?,?,?,?)",
@@ -190,7 +228,10 @@ class Store:
         for row in self.db.execute(
             "SELECT item_id,name,class_name,subclass_name,quality,sell_price,binding,status FROM items"
         ):
-            out[row[0]] = ItemInfo(*row)
+            info = ItemInfo(*row)
+            if info.sell_price is not None:
+                info.price_source = "api"
+            out[row[0]] = info
         return out
 
     def commit(self) -> None:
